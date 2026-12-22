@@ -1,0 +1,25 @@
+enum Level {
+    Quiet
+    Normal
+    Verbose
+}
+
+fn parse_level(text: Text) -> Result<Level, Text> {
+    match text.lower() {
+        "quiet" => Ok(Level.Quiet)
+        "normal" => Ok(Level.Normal)
+        "verbose" => Ok(Level.Verbose)
+        other => Err(f"unknown level: {other}")
+    }
+}
+
+fn main() -> Result<Unit, Text> uses env.read("LOG_LEVEL") {
+    let level = parse_level(env.read("LOG_LEVEL").unwrap_or("normal"))?
+    print(level)
+    Ok(())
+}
+
+test "reads levels in any case" {
+    expect parse_level("VERBOSE") == Ok(Level.Verbose)
+    expect parse_level("loud") == Err("unknown level: loud")
+}

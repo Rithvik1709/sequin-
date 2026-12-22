@@ -1,0 +1,64 @@
+record Issue {
+    title: Text
+    body: Text
+}
+
+enum Label {
+    Bug
+    Feature
+    Question
+}
+
+fn decode(raw: Text) -> Result<Issue, Text> {
+    let data = json.parse(raw)?
+    let title = field(data, "title").ok_or("the issue has no title")?
+    Ok(Issue(title: title, body: field(data, "body").unwrap_or("")))
+}
+
+fn field(data: Json, name: Text) -> Option<Text> {
+    data.get(name)?.as_text()
+}
+
+fn triage(issue: Issue) -> Label {
+    let text = f"{issue.title} {issue.body}".lower()
+    if text.contains("crash") || text.contains("error") {
+        Label.Bug
+    } else if text.contains("add ") || text.contains("support ") {
+        Label.Feature
+    } else {
+        Label.Question
+    }
+}
+
+fn show(label: Label) -> Text {
+    match label {
+        Label.Bug => "bug"
+        Label.Feature => "feature"
+        Label.Question => "question"
+    }
+}
+
+fn fetch(id: Int) -> Result<Issue, Text> uses http.get("api.github.com/repos/rust-lang/rust/issues") {
+    decode(http.get(f"https://api.github.com/repos/rust-lang/rust/issues/{id}")?)
+}
+
+fn main() -> Result<Unit, Text> uses http.get("api.github.com/repos/rust-lang/rust/issues") {
+    let issue = fetch(1)?
+    print(f"{issue.title}: {show(triage(issue))}")
+    Ok(())
+}
+
+test "labels a crash as a bug" {
+    match decode("{\"title\": \"Crash on start\", \"body\": null}") {
+        Ok(issue) => {
+            expect triage(issue) == Label.Bug
+        }
+        Err(_) => {
+            expect false
+        }
+    }
+}
+
+test "rejects an issue without a title" {
+    expect decode("{}").is_err()
+}

@@ -1,0 +1,27 @@
+fn words(text: Text) -> List<Text> {
+    text.lower().replace("\n", " ").split(" ").filter(fn(word) { word != "" })
+}
+
+fn count(words: List<Text>) -> Map<Int> {
+    var totals: Map<Int> = map.empty()
+    for word in words {
+        totals = totals.set(word, totals.get(word).unwrap_or(0) + 1)
+    }
+    totals
+}
+
+fn main(args: List<Text>) -> Result<Unit, Text> uses fs.read("examples/data") {
+    let path = args.get(0).unwrap_or("examples/data/notes.txt")
+    let totals = count(words(fs.read(path)?))
+    for word in totals.keys() {
+        print(f"{word}: {totals.get(word).unwrap_or(0)}")
+    }
+    Ok(())
+}
+
+test "counts words without regard to case" {
+    let totals = count(words("Red blue\nred"))
+    expect totals.get("red") == Some(2)
+    expect totals.get("blue") == Some(1)
+    expect totals.len() == 2
+}

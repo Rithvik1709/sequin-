@@ -1,0 +1,19 @@
+fn is_old(name: Text, keep: List<Text>) -> Bool {
+    name.ends_with(".log") && !keep.contains(name)
+}
+
+fn main(keep: List<Text>) -> Result<Unit, Text>
+    uses fs.delete("examples/data/logs"), fs.read("examples/data/logs") {
+    let folder = "examples/data/logs"
+    for name in fs.list(folder)?.filter(fn(name) { is_old(name, keep) }) {
+        fs.delete(f"{folder}/{name}")?
+        print(f"deleted {name}")
+    }
+    Ok(())
+}
+
+test "keeps named logs and other files" {
+    expect is_old("a.log", [])
+    expect !is_old("a.log", ["a.log"])
+    expect !is_old("notes.txt", [])
+}

@@ -1,0 +1,47 @@
+enum Order {
+    Restock(Line)
+    Sell(Line)
+    Audit
+}
+
+record Line {
+    item: Text
+    quantity: Int
+}
+
+fn apply(stock: Map<Int>, order: Order) -> Result<Map<Int>, Text> {
+    match order {
+        Order.Audit => Ok(stock)
+        Order.Restock(line) => Ok(stock.set(line.item, held(stock, line.item) + line.quantity))
+        Order.Sell(line) => {
+            let left = held(stock, line.item) - line.quantity
+            if left < 0 {
+                Err(f"not enough {line.item}")
+            } else {
+                Ok(stock.set(line.item, left))
+            }
+        }
+    }
+}
+
+fn held(stock: Map<Int>, item: Text) -> Int {
+    stock.get(item).unwrap_or(0)
+}
+
+fn main() -> Result<Unit, Text> {
+    var stock: Map<Int> = map.empty()
+    for order in [
+        Order.Restock(Line(item: "bolts", quantity: 10)),
+        Order.Sell(Line(item: "bolts", quantity: 4)),
+        Order.Audit,
+    ] {
+        stock = apply(stock, order)?
+    }
+    print(stock)
+    Ok(())
+}
+
+test "refuses to oversell" {
+    let order = Order.Sell(Line(item: "nuts", quantity: 1))
+    expect apply(map.empty(), order) == Err("not enough nuts")
+}

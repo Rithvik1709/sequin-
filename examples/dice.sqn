@@ -1,0 +1,20 @@
+fn roll(count: Int, sides: Int) -> List<Int> uses random.int {
+    var rolls: List<Int> = []
+    while rolls.len() < count {
+        rolls = rolls.push(random.int(1, sides))
+    }
+    rolls
+}
+
+fn sum(values: List<Int>) -> Int {
+    values.fold(0, fn(total, value) { total + value })
+}
+
+fn main() uses clock.now, random.int {
+    let rolls = roll(3, 6)
+    print(f"{rolls} total {sum(rolls)} at {clock.now()}")
+}
+
+test "adds the dice" {
+    expect sum([1, 2, 3]) == 6
+}

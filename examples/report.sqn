@@ -1,0 +1,45 @@
+record Sale {
+    region: Text
+    amount: Int
+}
+
+fn parse_line(line: Text) -> Result<Sale, Text> {
+    let parts = line.split(",")
+    let region = parts.get(0).ok_or("missing region")?
+    let amount = parts.get(1).ok_or(f"missing amount: {line}")?
+    let amount_value = amount.parse_int().ok_or(f"not a number: {amount}")?
+    Ok(Sale(region: region.trim(), amount: amount_value))
+}
+
+fn parse_sales(text: Text) -> Result<List<Sale>, Text> {
+    var sales: List<Sale> = []
+    for line in text.lines() {
+        if line.trim() != "" {
+            sales = sales.push(parse_line(line)?)
+        }
+    }
+    Ok(sales)
+}
+
+fn total(sales: List<Sale>) -> Int {
+    sales.fold(0, fn(sum, sale) { sum + sale.amount })
+}
+
+fn render(sales: List<Sale>) -> Text {
+    let rows = sales.map(fn(sale) { f"| {sale.region} | {sale.amount} |" }).join("\n")
+    f"# Sales\n\n{rows}\n\nTotal: {total(sales)}\n"
+}
+
+fn main() -> Result<Unit, Text>
+    uses fs.read("examples/data/sales.csv"), fs.write("examples/data/report.md") {
+    let sales = parse_sales(fs.read("examples/data/sales.csv")?)?
+    fs.write("examples/data/report.md", render(sales))
+}
+
+test "adds up sales" {
+    expect total([Sale(region: "north", amount: 3), Sale(region: "south", amount: 4)]) == 7
+}
+
+test "names the bad value" {
+    expect parse_sales("north,3\nsouth,many") == Err("not a number: many")
+}

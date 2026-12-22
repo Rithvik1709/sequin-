@@ -1,0 +1,38 @@
+record Check {
+    name: Text
+    healthy: Bool
+}
+
+fn summary(checks: List<Check>) -> Text {
+    let failing = checks.filter(fn(check) { !check.healthy }).map(fn(check) { check.name })
+    if failing.len() == 0 {
+        "all services are healthy"
+    } else {
+        f"failing: {failing.join(", ")}"
+    }
+}
+
+fn payload(message: Text) -> Text {
+    f"{{\"text\": {json.quote(message)}}}"
+}
+
+fn probe(name: Text) -> Check uses http.get("localhost:8080/health") {
+    let result = http.get(f"http://localhost:8080/health/{name}")
+    Check(name: name, healthy: result.is_ok())
+}
+
+fn main() -> Result<Unit, Text>
+    uses http.get("localhost:8080/health"), http.post("localhost:8080/notify") {
+    let checks = ["api", "worker"].map(probe)
+    let _ = http.post("http://localhost:8080/notify", payload(summary(checks)))?
+    Ok(())
+}
+
+test "names what is failing" {
+    let checks = [Check(name: "api", healthy: true), Check(name: "worker", healthy: false)]
+    expect summary(checks) == "failing: worker"
+}
+
+test "escapes the message" {
+    expect payload("say \"hi\"") == "{\"text\": \"say \\\"hi\\\"\"}"
+}

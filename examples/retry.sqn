@@ -1,0 +1,33 @@
+fn retry(attempts: Int, action: fn(Int) -> Result<Text, Text>) -> Result<Text, Text> {
+    var last = Err("no attempts were made")
+    var attempt = 1
+    while attempt <= attempts {
+        last = action(attempt)
+        if last.is_ok() {
+            return last
+        }
+        attempt = attempt + 1
+    }
+    last
+}
+
+fn flaky(attempt: Int) -> Result<Text, Text> {
+    if attempt < 3 {
+        Err(f"attempt {attempt} failed")
+    } else {
+        Ok("done")
+    }
+}
+
+fn main() -> Result<Unit, Text> {
+    print(retry(5, flaky)?)
+    Ok(())
+}
+
+test "stops at the first success" {
+    expect retry(5, flaky) == Ok("done")
+}
+
+test "returns the last failure" {
+    expect retry(2, flaky) == Err("attempt 2 failed")
+}

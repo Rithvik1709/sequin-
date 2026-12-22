@@ -1,0 +1,11 @@
+fn greet(name: Text) -> Text {
+    f"Hello, {name}!"
+}
+
+fn main(args: List<Text>) {
+    print(greet(args.get(0).unwrap_or("world")))
+}
+
+test "greets by name" {
+    expect greet("Ada") == "Hello, Ada!"
+}
