@@ -325,6 +325,8 @@ fn agents_stay_on_their_branch_and_out_of_private_files() {
         &["push", &remote, "HEAD:refs/heads/agents/scripted/task-99"],
     );
     assert!(!sideways.status.success());
+    let similar = format!("HEAD:refs/heads/agents/scripted/task-{id}0");
+    assert!(!git(&work, &["push", &remote, &similar]).status.success());
     let login = client()
         .post(format!("{}/api/login", host.address))
         .header("x-sequin", "1")

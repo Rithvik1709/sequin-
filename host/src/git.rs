@@ -12,7 +12,8 @@ if [ -z "$SEQUIN_PREFIX" ]; then
 fi
 while read -r old new ref; do
     case "$ref" in
-        "$SEQUIN_PREFIX"*) ;;
+        "$SEQUIN_PREFIX") ;;
+        "${SEQUIN_PREFIX%/}"/*) ;;
         *) echo "you may only push to $SEQUIN_PREFIX" >&2; exit 1 ;;
     esac
     if [ "$ref" = "refs/heads/main" ]; then
