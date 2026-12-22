@@ -58,7 +58,8 @@ Plan steps 2 to 6 have a working first version. From step 1, the examples, guide
 | Demo flow: ask, allow, flag new access, approve, merge | Passes with a scripted agent |
 | Board in Chrome, wide and narrow | Looked at by hand, works |
 | Another AI agent writing Sequin from the guide | 5 of 5 small programs passed `check` first time |
-| Real Claude Code through ACP | Connects and opens a session; **has not done a task** |
+| Real Claude Code from the board | Did one small task: asked, wrote a correct program, approved, merged. 30 seconds, about $0.29 |
+| Real Claude Code: stop, messages, two at once | **Not tested**; these pass with the scripted agent |
 | Linux | **Not tested** |
 | Codex and Gemini CLI | **Not tested** |
 
@@ -67,11 +68,12 @@ Known limits:
 - Only Sequin files get permission checks. Other files are listed as "not checked".
 - Agents run as you. They can reach your other files and the internet, but not the host's private data.
 - A message sent to a working agent waits until its turn ends.
+- Agents can run `sequin` because the host adds its own folder to their `PATH`. Build the whole workspace so that both programs sit together.
 - "Try again" keeps the agent's folder but starts a new conversation.
 
 ## Next
 
-1. Run one small real task with Claude Code from the board. Check the questions, cost, stop and push.
+1. With real Claude Code: check that it now runs `sequin check` and `sequin test` itself, then try stop, messages and two agents at once.
 2. Finish step 7: try Codex and Gemini CLI, and add a merge queue that tests again against the latest `main`.
 3. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
 4. Consider permission checks for Python, since most agents write Python or TypeScript.
