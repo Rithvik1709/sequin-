@@ -1,0 +1,26 @@
+# Security notes
+
+Sequin limits and shows what agent-written code can reach. It does not make that code safe.
+
+## What is enforced
+
+- **Sequin programs** start with no access. Each outside call is checked against the function's `uses` list and the permissions given to the run. File links and web addresses are resolved before the check, and redirects are not followed.
+- **Runs** stop at a step limit, a time limit, a call depth and a text size.
+- **Pushed code** is only run for its tests, with no permissions, inside an operating system sandbox without network access. With no sandbox available, the tests are reported as not run and the merge is blocked.
+- **New permissions** need a person's approval. Approval covers one exact commit, so a later push needs a new one.
+- **Agent tokens** work for one repository and one branch, and end with the run.
+- **`main`** accepts one first push. After that it changes only by merging on the board.
+- **The host** listens on this computer only.
+
+## What is not
+
+- **Other languages are not checked.** The board lists those files so that you can read them yourself.
+- **An allowed site can still leak data.** A GET request can carry data in its address, and an approved POST can send anything the program can read.
+- **Existing permissions can be misused.** The diff shows new access, not new behaviour within old access.
+- **Agents run as you.** The sandbox keeps them out of the host's data and each other's folders. It does not keep them from your other files, your logins or the network. Do not give an agent work you would not let it do in your terminal.
+- **Memory has no fixed limit.** Steps and text size bound it only loosely.
+- **Files can change during a check.** Another program that swaps a folder for a link at the right moment could get past a path check.
+- **Links to the same file** (hard links) inside an allowed folder are treated as inside it.
+- **`sequin run` has no operating system sandbox** beyond the interpreter's own checks.
+
+The Linux sandbox uses bubblewrap and has not been tested. Nobody outside the project has reviewed this code, so do not put the host on the internet.
