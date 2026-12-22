@@ -33,6 +33,25 @@ fn comments(out: &mut String, comments: &[String], level: usize) {
     }
 }
 
+pub fn signature(kind: &ItemKind) -> String {
+    match kind {
+        ItemKind::Function(function) => {
+            let result = function
+                .result
+                .as_ref()
+                .map(|result| format!(" -> {}", type_expr(result)))
+                .unwrap_or_default();
+            format!(
+                "fn {}({}){result}{}",
+                function.name,
+                params(&function.params),
+                uses(&function.uses)
+            )
+        }
+        other => declaration(other),
+    }
+}
+
 fn declaration(kind: &ItemKind) -> String {
     match kind {
         ItemKind::Import(import) => {

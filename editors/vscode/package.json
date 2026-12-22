@@ -1,0 +1,39 @@
+{
+  "name": "sequin-language",
+  "displayName": "Sequin",
+  "description": "Colours, errors, autocomplete and formatting for Sequin programs",
+  "version": "0.1.0",
+  "publisher": "sequin",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/Rithvik1709/sequin-.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      { "id": "sequin", "aliases": ["Sequin"], "extensions": [".sqn"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "sequin", "scopeName": "source.sequin", "path": "./syntaxes/sequin.tmLanguage.json" }
+    ],
+    "commands": [{ "command": "sequin.restart", "title": "Sequin: Restart" }],
+    "configuration": {
+      "title": "Sequin",
+      "properties": {
+        "sequin.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the `sequin` program. Leave it empty to look in this project's `target` folder and then on your PATH."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Until you trust the folder, only the program from your settings or PATH is used."
+    }
+  }
+}

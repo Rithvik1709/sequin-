@@ -26,7 +26,7 @@ cargo build --release
 ./target/release/sequin-host serve
 ```
 
-Set the email before the first commit: git does not carry it over with a clone. The tests should show 29 passing.
+Set the email before the first commit: git does not carry it over with a clone. The tests should show 35 passing.
 
 Open http://127.0.0.1:7070 and sign in with the token printed by the `person` command. The [README](README.md) shows how to push a repository to the host.
 
@@ -58,13 +58,14 @@ Plan steps 2 to 6 have a working first version. From step 1, the examples, guide
 
 | Checked | Result |
 |---|---|
-| Automated tests | 29 pass: 22 language, 7 full host flows |
+| Automated tests | 35 pass: 22 language, 6 editor support, 7 full host flows |
 | Demo flow: ask, allow, flag new access, approve, merge | Passes with a scripted agent |
 | Board in Chrome, wide and narrow | Looked at by hand, works |
 | Another AI agent writing Sequin from the guide | 5 of 5 small programs passed `check` first time |
 | Real Claude Code from the board | Did one small task: asked, wrote a correct program, approved, merged. 30 seconds, about $0.29 |
 | Real Claude Code: stop, messages, two at once | **Not tested**; these pass with the scripted agent |
 | Agents messaging, waking and handing work to each other, and picking up board messages | Passes with scripted agents; **not tried with real Claude Code** |
+| VS Code extension | Colours, errors, autocomplete, hover, jump and formatting work in real VS Code. Other editors **not tested** |
 | Linux | **Not tested** |
 | Codex and Gemini CLI | **Not tested** |
 
@@ -99,6 +100,7 @@ The research report also advises testing whether people want this before buildin
 | Access to files, web, clock and so on | `lang/src/gateway.rs` (all outside access goes through here) |
 | Running programs and limits | `lang/src/interpreter.rs` |
 | Imports and finding dependent files | `lang/src/project.rs` |
+| Editor support | `lang/src/server.rs` (`sequin lsp`), `editors/vscode/` |
 | Permission diff | `lang/src/diff.rs` |
 | Command line | `lang/src/main.rs`, `host/src/main.rs` |
 | Database | `host/src/store.rs` |

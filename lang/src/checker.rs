@@ -60,6 +60,7 @@ pub fn module_members(module: &str) -> &'static [&'static str] {
 
 struct Binding {
     name: String,
+    span: Span,
     ty: Type,
     mutable: bool,
     level: usize,
@@ -82,9 +83,22 @@ struct Checker<'a> {
     bindings: Vec<Binding>,
     context: Context,
     problems: Vec<Diagnostic>,
+    notes: Vec<(Note, Type)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub name: String,
+    pub span: Span,
+    pub declared: Span,
+    pub ty: String,
 }
 
 pub fn check(project: &Project) -> Vec<Diagnostic> {
+    inspect(project).0
+}
+
+pub fn inspect(project: &Project) -> (Vec<Diagnostic>, Vec<Note>) {
     let mut checker = Checker {
         project,
         scopes: project.scopes(),
@@ -93,6 +107,7 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
         bindings: Vec::new(),
         context: Context::default(),
         problems: Vec::new(),
+        notes: Vec::new(),
     };
     let mut problems = Vec::new();
     for (index, file) in project.files.iter().enumerate() {
@@ -110,7 +125,14 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
                 .map(|problem| problem.within((index > 0).then_some(&file.path))),
         );
     }
-    problems
+    let notes = std::mem::take(&mut checker.notes)
+        .into_iter()
+        .map(|(note, ty)| Note {
+            ty: checker.resolve_fully(&ty).to_string(),
+            ..note
+        })
+        .collect();
+    (problems, notes)
 }
 
 impl<'a> Checker<'a> {
@@ -121,6 +143,18 @@ impl<'a> Checker<'a> {
     fn fail(&mut self, problem: Diagnostic) -> Type {
         self.report(problem);
         Type::Never
+    }
+
+    fn note(&mut self, name: &str, span: Span, ty: Type, declared: Span) {
+        if self.file == 0 {
+            let note = Note {
+                name: name.to_owned(),
+                span,
+                declared,
+                ty: String::new(),
+            };
+            self.notes.push((note, ty));
+        }
     }
 
     fn scope(&self) -> &Scope<'a> {
@@ -497,8 +531,10 @@ impl<'a> Checker<'a> {
                     .fix("choose a different name; names cannot be reused inside a function"),
             );
         }
+        self.note(name, span, ty.clone(), span);
         self.bindings.push(Binding {
             name: name.to_owned(),
+            span,
             ty,
             mutable,
             level: self.context.collected.len(),
@@ -797,7 +833,9 @@ impl<'a> Checker<'a> {
 
     fn name(&mut self, name: &str, span: Span) -> Type {
         if let Some(binding) = self.find(name) {
-            return binding.ty.clone();
+            let (ty, declared) = (binding.ty.clone(), binding.span);
+            self.note(name, span, ty.clone(), declared);
+            return ty;
         }
         if name == "None" {
             let item = self.unknown();
@@ -928,6 +966,13 @@ impl<'a> Checker<'a> {
                 );
             }
             return declared;
+        }
+        if let ExprKind::Name(module) = &object.kind
+            && self.find(module).is_none()
+            && MODULES.contains(&module.as_str())
+            && !module_members(module).contains(&field)
+        {
+            return self.fail(no_member(module, field, span));
         }
         let owner = self.infer(object, None);
         match self.resolve(&owner) {
@@ -1243,13 +1288,7 @@ impl<'a> Checker<'a> {
                 (vec![], Type::Map(Box::new(item)), Effect::None)
             }
             _ => {
-                return self.fail(
-                    Diagnostic::new("N107", span, format!("`{module}` has no `{member}`")).options(
-                        module_members(module)
-                            .iter()
-                            .map(|name| format!("{module}.{name}")),
-                    ),
-                );
+                return self.fail(no_member(module, member, span));
             }
         };
         self.arguments(&format!("{module}.{member}"), &params, arguments, span);
@@ -1682,6 +1721,14 @@ fn literal_target(action: &str, target: &str) -> Result<Capability, String> {
         });
     }
     Capability::new(action, Some(target))
+}
+
+fn no_member(module: &str, member: &str, span: Span) -> Diagnostic {
+    Diagnostic::new("N107", span, format!("`{module}` has no `{member}`")).options(
+        module_members(module)
+            .iter()
+            .map(|name| format!("{module}.{name}")),
+    )
 }
 
 fn methods_of(ty: &Type) -> &'static [&'static str] {

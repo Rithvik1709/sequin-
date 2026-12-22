@@ -7,7 +7,7 @@ use sequin_lang::diff::{FileDiff, compare, declared};
 use sequin_lang::gateway::Gateway;
 use sequin_lang::interpreter::{Budget, Fault, FaultKind, Interpreter};
 use sequin_lang::project::{Project, dependents, remember, tidy};
-use sequin_lang::{analyse_file, format, parser, with_large_stack};
+use sequin_lang::{analyse_file, format, parser, server, with_large_stack};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -68,6 +68,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "Help a code editor: errors, autocomplete, hover and formatting")]
+    Lsp,
     #[command(about = "Show what a change can newly do, for example main..feature")]
     Diff {
         range: String,
@@ -109,6 +111,10 @@ fn dispatch(command: Command) -> Result<u8, String> {
         }
         Command::Test { files, json } => test(&files, json),
         Command::Permissions { file, json } => permissions(&file, json),
+        Command::Lsp => {
+            let input = std::io::BufReader::new(std::io::stdin());
+            server::serve(input, &mut std::io::stdout()).map(|()| 0)
+        }
         Command::Diff {
             range,
             json,

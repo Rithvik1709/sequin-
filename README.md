@@ -61,6 +61,8 @@ sequin diff main..my-branch
 
 The [language guide](docs/language.md) is the whole language in one page. There are eleven programs in `examples/`. `stock_report.sqn` shows how to split a program over several files with `import`.
 
+For colours, autocomplete and errors as you type in VS Code, see [editors/vscode](editors/vscode/README.md).
+
 ## Other agents
 
 Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) with "New agent". Gemini CLI, for example, is `gemini` and `--acp` on separate lines.
