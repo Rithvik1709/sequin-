@@ -1,0 +1,633 @@
+use crate::app::{Shared, sync};
+use crate::error::{Error, Result};
+use crate::sandbox::agent_command;
+use crate::store::{DAY, Owner, Task};
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::{Instant, timeout};
+
+const LANGUAGE_GUIDE: &str = include_str!("../../docs/language.md");
+const START_TIME: Duration = Duration::from_secs(180);
+const STOP_TIME: Duration = Duration::from_secs(5);
+const GIT_TIME: Duration = Duration::from_secs(300);
+const MAX_LINE: usize = 32 * 1024 * 1024;
+const ASKING_MODE: &str = "default";
+const NOTHING_TO_PUSH: i32 = 10;
+
+const PREPARE: &str = r#"
+if [ -d .git ]; then
+    git remote set-url origin "$SEQUIN_URL"
+else
+    git clone --quiet "$SEQUIN_URL" . && git checkout --quiet -b "$SEQUIN_BRANCH"
+fi &&
+git config user.name "$SEQUIN_AGENT" &&
+git config user.email "$SEQUIN_AGENT@sequin.local"
+"#;
+
+const FINISH: &str = r#"
+git add --all &&
+{ git diff --cached --quiet || git commit --quiet --message "$SEQUIN_TITLE"; } &&
+git fetch --quiet origin &&
+if [ "$(git rev-list --count origin/main..HEAD)" -eq 0 ]; then exit 10; fi &&
+git push --quiet origin "HEAD:refs/heads/$SEQUIN_BRANCH"
+"#;
+
+pub struct Run {
+    pub commands: UnboundedSender<Order>,
+    pub questions: Vec<Question>,
+}
+
+pub enum Order {
+    Answer { question: String, option: String },
+    Message(String),
+    Stop,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Question {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+enum End {
+    Finished,
+    Stopped,
+}
+
+pub fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
+    let task = app.store.task(id)?;
+    let command = app
+        .store
+        .agents()?
+        .into_iter()
+        .find(|agent| agent.name == task.agent)
+        .map(|agent| agent.command)
+        .ok_or_else(|| Error::missing("this agent no longer exists"))?;
+    let has_main = app
+        .repo(&task.repo)?
+        .branches()?
+        .iter()
+        .any(|(branch, _)| branch == "main");
+    if !has_main {
+        return Err(Error::conflict(
+            "push a main branch to this repository before starting an agent",
+        ));
+    }
+    if !app.store.begin_task(id)? {
+        return Err(Error::conflict("this task is already running"));
+    }
+    let (commands, orders) = unbounded_channel();
+    app.runs().insert(
+        id,
+        Run {
+            commands,
+            questions: Vec::new(),
+        },
+    );
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        let outcome = work(&app, &task, &command, message, orders).await;
+        app.runs().remove(&id);
+        let (status, note) = match outcome {
+            Ok((status, note)) => (status, note),
+            Err(error) => ("failed", error.message),
+        };
+        let _ = app.store.revoke_task_tokens(id);
+        let _ = app.store.add_event(id, "status", &format!("{status} {note}"));
+        if let Err(error) = app.store.end_task(id, status, &note) {
+            eprintln!("could not record the end of task {id}: {}", error.message);
+        }
+    });
+    Ok(())
+}
+
+async fn work(
+    app: &Shared,
+    task: &Task,
+    command: &[String],
+    message: Option<String>,
+    orders: UnboundedReceiver<Order>,
+) -> Result<(&'static str, String)> {
+    let folder = app.data.join("work").join(task.id.to_string());
+    std::fs::create_dir_all(&folder)?;
+    let token = app.store.issue_token(Owner::Task(task.id), DAY)?;
+    let workspace = Workspace {
+        app,
+        task,
+        folder,
+        url: format!(
+            "http://sequin:{token}@127.0.0.1:{}/git/{}.git",
+            app.port, task.repo
+        ),
+    };
+    app.store.set_step(task.id, "Copying the repository")?;
+    workspace.script(PREPARE).await?;
+    let mut session = Session::open(&workspace, command, orders).await?;
+    let outcome = session.converse(first_prompt(&workspace, message)).await;
+    session.close().await;
+    if matches!(outcome?, End::Stopped) {
+        return Ok(("stopped", "You stopped this agent. Its work so far is kept.".to_owned()));
+    }
+    app.store.set_step(task.id, "Pushing the change")?;
+    if workspace.script(FINISH).await? == NOTHING_TO_PUSH {
+        return Ok(("failed", "The agent finished without changing any files.".to_owned()));
+    }
+    app.store.set_step(task.id, "Checking the change")?;
+    sync(app, &task.repo).await?;
+    Ok(("done", String::new()))
+}
+
+fn first_prompt(workspace: &Workspace, message: Option<String>) -> String {
+    let task = workspace.task;
+    let mut prompt = format!(
+        "{}\n\n{}\n\nWork only inside this folder. Do not push; your work is committed and pushed for you when you finish.",
+        task.title, task.prompt
+    );
+    if let Some(message) = message {
+        prompt.push_str(&format!(
+            "\n\nThis folder already holds earlier work on this task. New instructions:\n{message}"
+        ));
+    }
+    let mentions = format!("{} {}", task.title, task.prompt).to_lowercase();
+    let uses_sequin = mentions.contains("sequin")
+        || std::fs::read_dir(&workspace.folder).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|kind| kind == "sqn"))
+        });
+    if uses_sequin {
+        prompt.push_str("\n\nSequin files end in .sqn. This is the whole language:\n\n");
+        prompt.push_str(LANGUAGE_GUIDE);
+    }
+    prompt
+}
+
+struct Workspace<'a> {
+    app: &'a Shared,
+    task: &'a Task,
+    folder: PathBuf,
+    url: String,
+}
+
+impl Workspace<'_> {
+    fn command(&self, program: &[String]) -> Command {
+        let mut command = agent_command(
+            self.app.agent_sandbox.as_ref(),
+            &self.app.data,
+            &self.folder,
+            program,
+        );
+        command.kill_on_drop(true);
+        command
+    }
+
+    async fn script(&self, script: &str) -> Result<i32> {
+        let program = ["/bin/sh", "-c", script].map(str::to_owned);
+        let output = self
+            .command(&program)
+            .env("SEQUIN_URL", &self.url)
+            .env("SEQUIN_BRANCH", self.task.branch())
+            .env("SEQUIN_AGENT", &self.task.agent)
+            .env("SEQUIN_TITLE", &self.task.title)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .output();
+        let output = timeout(GIT_TIME, output)
+            .await
+            .map_err(|_| Error::internal("git took longer than 5 minutes"))??;
+        match output.status.code() {
+            Some(code @ (0 | NOTHING_TO_PUSH)) => Ok(code),
+            _ => {
+                let detail = String::from_utf8_lossy(&output.stderr).replace(&self.url, "the host");
+                Err(Error::internal(format!("git failed: {}", detail.trim())))
+            }
+        }
+    }
+}
+
+struct Session<'a> {
+    app: &'a Shared,
+    task: i64,
+    folder: PathBuf,
+    child: Child,
+    input: ChildStdin,
+    lines: UnboundedReceiver<Value>,
+    orders: UnboundedReceiver<Order>,
+    errors: Arc<std::sync::Mutex<VecDeque<String>>>,
+    waiting: Vec<(String, Value)>,
+    queued: VecDeque<String>,
+    speech: String,
+    session: Option<String>,
+    next_id: i64,
+    stop_at: Option<Instant>,
+}
+
+impl<'a> Session<'a> {
+    async fn open(
+        workspace: &Workspace<'a>,
+        command: &[String],
+        orders: UnboundedReceiver<Order>,
+    ) -> Result<Self> {
+        let mut child = workspace
+            .command(command)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| Error::internal(format!("could not start `{}`: {error}", command.join(" "))))?;
+        let (Some(input), Some(output), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(Error::internal("the agent has no input or output"));
+        };
+        let (sender, lines) = unbounded_channel();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(output);
+            let mut line = Vec::new();
+            while read_line(&mut reader, &mut line).await {
+                if let Ok(message) = serde_json::from_slice(&line)
+                    && sender.send(message).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let errors: Arc<std::sync::Mutex<VecDeque<String>>> = Arc::default();
+        let kept = Arc::clone(&errors);
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while read_line(&mut reader, &mut line).await {
+                if let Ok(mut kept) = kept.lock() {
+                    kept.push_back(shorten(String::from_utf8_lossy(&line).trim(), 500));
+                    if kept.len() > 5 {
+                        kept.pop_front();
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            app: workspace.app,
+            task: workspace.task.id,
+            folder: workspace.folder.clone(),
+            child,
+            input,
+            lines,
+            orders,
+            errors,
+            waiting: Vec::new(),
+            queued: VecDeque::new(),
+            speech: String::new(),
+            session: None,
+            next_id: 0,
+            stop_at: None,
+        })
+    }
+
+    async fn converse(&mut self, prompt: String) -> Result<End> {
+        self.app.store.set_step(self.task, "Starting the agent")?;
+        let begin = async {
+            self.call(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": { "name": "sequin-host", "title": "Sequin Host", "version": env!("CARGO_PKG_VERSION") }
+                }),
+            )
+            .await?;
+            let folder = self.folder.to_string_lossy().into_owned();
+            self.call("session/new", json!({ "cwd": folder, "mcpServers": [] }))
+                .await
+        };
+        let opened = timeout(START_TIME, begin)
+            .await
+            .map_err(|_| Error::internal("the agent did not start within 3 minutes"))?;
+        if self.stop_at.is_some() {
+            return Ok(End::Stopped);
+        }
+        let opened = opened?;
+        let session = opened["sessionId"]
+            .as_str()
+            .ok_or_else(|| Error::internal("the agent did not open a session"))?
+            .to_owned();
+        self.session = Some(session.clone());
+        self.ask_before_acting(&session, &opened["modes"]).await?;
+        self.queued.push_front(prompt);
+        while let Some(text) = self.queued.pop_front() {
+            self.app.store.set_step(self.task, "Thinking")?;
+            let result = self
+                .call(
+                    "session/prompt",
+                    json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
+                )
+                .await;
+            self.flush_speech()?;
+            if self.stop_at.is_some() {
+                return Ok(End::Stopped);
+            }
+            match result?["stopReason"].as_str() {
+                Some("end_turn") => {}
+                Some("cancelled") => return Ok(End::Stopped),
+                Some("refusal") => return Err(Error::internal("the agent refused this task")),
+                other => {
+                    return Err(Error::internal(format!(
+                        "the agent ran out of room before finishing ({})",
+                        other.unwrap_or("unknown reason")
+                    )));
+                }
+            }
+            while let Ok(order) = self.orders.try_recv() {
+                self.obey(order).await?;
+            }
+        }
+        Ok(End::Finished)
+    }
+
+    async fn ask_before_acting(&mut self, session: &str, modes: &Value) -> Result<()> {
+        let offered = modes["availableModes"]
+            .as_array()
+            .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == ASKING_MODE));
+        if offered && modes["currentModeId"] != ASKING_MODE {
+            self.call(
+                "session/set_mode",
+                json!({ "sessionId": session, "modeId": ASKING_MODE }),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn send(&mut self, message: Value) -> Result<()> {
+        let line = format!("{message}\n");
+        self.input
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|_| self.lost())
+    }
+
+    fn lost(&self) -> Error {
+        let detail = self
+            .errors
+            .lock()
+            .map(|lines| lines.iter().cloned().collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
+        Error::internal(format!("the agent stopped unexpectedly. {detail}").trim())
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await?;
+        loop {
+            let stop_at = self.stop_at;
+            tokio::select! {
+                message = self.lines.recv() => {
+                    let Some(message) = message else {
+                        return Err(self.lost());
+                    };
+                    if message.get("method").is_some() {
+                        self.hear(message).await?;
+                    } else if message["id"] == id {
+                        if let Some(error) = message.get("error") {
+                            let reason = error["message"].as_str().unwrap_or("unknown error");
+                            return Err(Error::internal(format!("the agent reported: {reason}")));
+                        }
+                        return Ok(message["result"].clone());
+                    }
+                }
+                order = self.orders.recv() => {
+                    if let Some(order) = order {
+                        self.obey(order).await?;
+                        if self.stop_at.is_some() && self.session.is_none() {
+                            return Err(Error::internal("stopped"));
+                        }
+                    }
+                }
+                () = async { tokio::time::sleep_until(stop_at.unwrap_or_else(Instant::now)).await }, if stop_at.is_some() => {
+                    return Err(Error::internal("stopped"));
+                }
+            }
+        }
+    }
+
+    async fn hear(&mut self, message: Value) -> Result<()> {
+        let id = message.get("id").cloned();
+        match (message["method"].as_str(), id) {
+            (Some("session/update"), None) => self.update(&message["params"]["update"]),
+            (Some("session/request_permission"), Some(id)) => {
+                self.ask(id, &message["params"]).await
+            }
+            (_, Some(id)) => {
+                self.send(json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32601, "message": "not supported" }
+                }))
+                .await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn update(&mut self, update: &Value) -> Result<()> {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        if kind == "agent_message_chunk" {
+            self.speech
+                .push_str(update["content"]["text"].as_str().unwrap_or_default());
+            if self.speech.len() > 20_000 {
+                self.flush_speech()?;
+            }
+            return Ok(());
+        }
+        let store = &self.app.store;
+        match kind {
+            "tool_call" => {
+                let title = shorten(update["title"].as_str().unwrap_or("Working"), 200);
+                self.flush_speech()?;
+                store.add_event(self.task, "tool", &title)?;
+                store.set_step(self.task, &title)?;
+            }
+            "plan" => {
+                let current = update["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["status"] == "in_progress")
+                    .and_then(|entry| entry["content"].as_str());
+                if let Some(current) = current {
+                    store.set_step(self.task, &shorten(current, 200))?;
+                }
+            }
+            "usage_update" => {
+                if let (Some(amount), Some(currency)) = (
+                    update["cost"]["amount"].as_f64(),
+                    update["cost"]["currency"].as_str(),
+                ) {
+                    store.set_cost(self.task, amount, &shorten(currency, 10))?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn flush_speech(&mut self) -> Result<()> {
+        let speech = std::mem::take(&mut self.speech);
+        if speech.trim().is_empty() {
+            return Ok(());
+        }
+        self.app.store.add_event(self.task, "agent", speech.trim())
+    }
+
+    async fn ask(&mut self, id: Value, params: &Value) -> Result<()> {
+        self.flush_speech()?;
+        if self.stop_at.is_some() {
+            return self.reply(id, json!({ "outcome": "cancelled" })).await;
+        }
+        let call = &params["toolCall"];
+        let input = &call["rawInput"];
+        let detail = if input.is_null() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(input)?
+        };
+        let options = params["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|option| {
+                Some(Choice {
+                    id: option["optionId"].as_str()?.to_owned(),
+                    name: shorten(option["name"].as_str().unwrap_or("Choose"), 80),
+                    kind: option["kind"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        let question = Question {
+            id: id.to_string(),
+            title: shorten(call["title"].as_str().unwrap_or("The agent needs permission"), 400),
+            detail: shorten(&detail, 8000),
+            options,
+        };
+        self.app
+            .store
+            .add_event(self.task, "question", &question.title)?;
+        self.waiting.push((question.id.clone(), id));
+        if let Some(run) = self.app.runs().get_mut(&self.task) {
+            run.questions.push(question);
+        }
+        Ok(())
+    }
+
+    async fn reply(&mut self, id: Value, outcome: Value) -> Result<()> {
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": outcome } }))
+            .await
+    }
+
+    async fn obey(&mut self, order: Order) -> Result<()> {
+        match order {
+            Order::Message(text) => {
+                self.app.store.add_event(self.task, "you", &text)?;
+                self.queued.push_back(text);
+                Ok(())
+            }
+            Order::Answer { question, option } => {
+                let Some(index) = self.waiting.iter().position(|(id, _)| *id == question) else {
+                    return Ok(());
+                };
+                let (_, id) = self.waiting.remove(index);
+                let asked = self.app.runs().get_mut(&self.task).and_then(|run| {
+                    let index = run.questions.iter().position(|asked| asked.id == question)?;
+                    Some(run.questions.remove(index))
+                });
+                let name = asked
+                    .and_then(|asked| asked.options.into_iter().find(|choice| choice.id == option))
+                    .map(|choice| choice.name);
+                self.app
+                    .store
+                    .add_event(self.task, "you", &name.unwrap_or_default())?;
+                self.reply(id, json!({ "outcome": "selected", "optionId": option }))
+                    .await
+            }
+            Order::Stop => {
+                if self.stop_at.is_some() {
+                    return Ok(());
+                }
+                self.stop_at = Some(Instant::now() + STOP_TIME);
+                if let Some(run) = self.app.runs().get_mut(&self.task) {
+                    run.questions.clear();
+                }
+                if let Some(session) = self.session.clone() {
+                    self.send(json!({
+                        "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session }
+                    }))
+                    .await?;
+                }
+                for (_, id) in std::mem::take(&mut self.waiting) {
+                    self.reply(id, json!({ "outcome": "cancelled" })).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn close(mut self) {
+        let group = self
+            .child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .map(Pid::from_raw);
+        drop(self.input);
+        let finished = timeout(Duration::from_secs(2), self.child.wait()).await.is_ok();
+        if let Some(group) = group {
+            let _ = killpg(group, Signal::SIGTERM);
+            if !finished {
+                let _ = timeout(Duration::from_secs(2), self.child.wait()).await;
+            }
+            let _ = killpg(group, Signal::SIGKILL);
+        }
+    }
+}
+
+async fn read_line(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> bool {
+    use tokio::io::AsyncReadExt;
+    line.clear();
+    match reader.take(MAX_LINE as u64).read_until(b'\n', line).await {
+        Ok(0) | Err(_) => false,
+        Ok(size) => size < MAX_LINE,
+    }
+}
+
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(limit).collect();
+    format!("{kept}… [{} more characters]", text.chars().count() - limit)
+}
