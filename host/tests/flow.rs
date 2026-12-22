@@ -223,11 +223,12 @@ fn an_agent_change_with_new_access_waits_for_a_person() {
     let asking = host.wait(&risky_key, |card| card["questions"][0].is_object());
     assert_eq!(asking["column"], "needs_you");
     let question = &asking["questions"][0];
-    assert!(
-        question["detail"]
-            .as_str()
-            .unwrap()
-            .contains("Run a command")
+    assert_eq!(
+        question["details"],
+        json!([
+            { "name": "command", "text": "Run a command" },
+            { "name": "body", "text": "first line\nsecond line" }
+        ])
     );
     let answer = |option: &str| json!({ "question": question["id"], "option": option });
     let path = format!("/api/tasks/{risky}/answer");
@@ -388,13 +389,20 @@ fn trouble_is_reported_and_open_work_is_limited() {
     let late = host.wait(&format!("task-{}", late["id"]), in_column("needs_you"));
     let note = late["task"]["note"].as_str().unwrap();
     assert!(note.contains("the real reason"), "{note}");
-    let idle = host.task("SAY nothing to do");
+    let idle = host.task("CHECK job.sqn");
     let idle = host.wait(&format!("task-{idle}"), in_column("needs_you"));
     assert!(
         idle["task"]["note"]
             .as_str()
             .unwrap()
             .contains("without changing")
+    );
+    let activity = host.get(&format!("/api/tasks/{}", idle["task"]["id"]));
+    assert!(
+        activity["events"].as_array().unwrap().iter().any(|event| {
+            event["kind"] == "agent" && event["text"].as_str().unwrap().contains("job.sqn: ok")
+        }),
+        "{activity:#}"
     );
 
     for (branch, text) in [

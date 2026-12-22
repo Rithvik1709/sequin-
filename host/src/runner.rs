@@ -22,6 +22,7 @@ const START_TIME: Duration = Duration::from_secs(180);
 const STOP_TIME: Duration = Duration::from_secs(5);
 const LAST_WORDS_TIME: Duration = Duration::from_secs(2);
 const GIT_TIME: Duration = Duration::from_secs(300);
+const MAX_DETAIL: usize = 8000;
 const MAX_LINE: usize = 32 * 1024 * 1024;
 const ASKING_MODE: &str = "default";
 const NOTHING_TO_PUSH: i32 = 10;
@@ -59,8 +60,14 @@ pub enum Order {
 pub struct Question {
     pub id: String,
     pub title: String,
-    pub detail: String,
+    pub details: Vec<Detail>,
     pub options: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Detail {
+    pub name: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -185,7 +192,7 @@ fn first_prompt(workspace: &Workspace, message: Option<String>) -> String {
                 .any(|entry| entry.path().extension().is_some_and(|kind| kind == "sqn"))
         });
     if uses_sequin {
-        prompt.push_str("\n\nSequin files end in .sqn. This is the whole language:\n\n");
+        prompt.push_str("\n\nSequin files end in .sqn. The `sequin` command is installed: before you finish, run `sequin check FILE` and `sequin test FILE` on each one you changed and fix what they report. This is the whole language:\n\n");
         prompt.push_str(LANGUAGE_GUIDE);
     }
     prompt
@@ -525,12 +532,6 @@ impl<'a> Session<'a> {
             return self.reply(id, json!({ "outcome": "cancelled" })).await;
         }
         let call = &params["toolCall"];
-        let input = &call["rawInput"];
-        let detail = if input.is_null() {
-            String::new()
-        } else {
-            serde_json::to_string_pretty(input)?
-        };
         let options = params["options"]
             .as_array()
             .into_iter()
@@ -551,7 +552,7 @@ impl<'a> Session<'a> {
                     .unwrap_or("The agent needs permission"),
                 400,
             ),
-            detail: shorten(&detail, 8000),
+            details: details(&call["rawInput"])?,
             options,
         };
         self.app
@@ -649,6 +650,31 @@ async fn read_line(
         Ok(0) | Err(_) => false,
         Ok(size) => size < MAX_LINE,
     }
+}
+
+fn details(input: &Value) -> Result<Vec<Detail>> {
+    let readable = |value: &Value| match value {
+        Value::String(text) => Ok(shorten(text, MAX_DETAIL)),
+        other => Ok::<_, Error>(shorten(&serde_json::to_string_pretty(other)?, MAX_DETAIL)),
+    };
+    let mut details = match input {
+        Value::Null => Vec::new(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| {
+                Ok(Detail {
+                    name: shorten(name, 80),
+                    text: readable(value)?,
+                })
+            })
+            .collect::<Result<_>>()?,
+        other => vec![Detail {
+            name: "Request".to_owned(),
+            text: readable(other)?,
+        }],
+    };
+    details.sort_by_key(|detail| detail.text.contains('\n'));
+    Ok(details)
 }
 
 fn shorten(text: &str, limit: usize) -> String {

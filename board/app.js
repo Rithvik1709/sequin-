@@ -119,7 +119,9 @@ function question(task, asked) {
     "div",
     { className: "question" },
     make("strong", { textContent: asked.title }),
-    asked.detail ? make("pre", { textContent: asked.detail, tabIndex: 0 }) : null,
+    asked.details.map(({ name, text }) =>
+      make("div", {}, make("p", { className: "meta", textContent: name.replaceAll("_", " ") }), make("pre", { textContent: text, tabIndex: 0 })),
+    ),
     make(
       "div",
       { className: "actions" },

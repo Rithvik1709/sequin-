@@ -29,7 +29,7 @@ fn ask(input: &mut Input, title: &str) -> Value {
         "jsonrpc": "2.0", "id": "question-1", "method": "session/request_permission",
         "params": {
             "sessionId": "scripted",
-            "toolCall": { "toolCallId": "call-1", "title": title, "rawInput": { "command": title } },
+            "toolCall": { "toolCallId": "call-1", "title": title, "rawInput": { "body": "first line\nsecond line", "command": title } },
             "options": [
                 { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
                 { "optionId": "no", "name": "Deny", "kind": "reject_once" }
@@ -74,6 +74,18 @@ fn perform(input: &mut Input, prompt: &str) -> &'static str {
                 if outcome["optionId"] != "yes" {
                     return "end_turn";
                 }
+            }
+            "CHECK" => {
+                let output = std::process::Command::new("sequin")
+                    .args(["check", rest])
+                    .output();
+                let text = match output {
+                    Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
+                    Err(error) => format!("could not run sequin: {error}"),
+                };
+                update(json!({
+                    "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text }
+                }));
             }
             "SLEEP" => std::thread::sleep(Duration::from_secs(rest.parse().unwrap_or(1))),
             "CRASH" => {

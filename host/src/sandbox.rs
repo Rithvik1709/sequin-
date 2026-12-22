@@ -98,7 +98,16 @@ pub fn agent_command(
         None => Command::new(words.next().unwrap_or_default()),
     };
     command.args(words).current_dir(folder);
+    if let Some(path) = path_with_sequin() {
+        command.env("PATH", path);
+    }
     command
+}
+
+fn path_with_sequin() -> Option<OsString> {
+    let tools = sequin_program()?.parent()?.to_owned();
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::env::split_paths(&current).chain([tools])).ok()
 }
 
 pub fn sequin_program() -> Option<PathBuf> {
