@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sequin for coding agents</title>
-<meta name="claude:search" content="Landing page for Sequin, an open project with three parts: a language for coding agents, a git host that gives each agent its own branch, and a board for running agents in parallel. It opens on raspberry sequins that turn over when brushed, then shows example changes with real tool output, a branch diagram, a board screenshot, limits and setup commands. Also called a product homepage.">
+<meta name="claude:search" content="Landing page for Sequin, an open project with three parts: a language for coding agents, a git host that gives each agent its own branch, and a board for running agents in parallel. It opens on raspberry sequins that turn over when brushed, then shows a sewn-in label that lists what a program can reach, a branch diagram, a board screenshot, limits and setup commands. Also called a product homepage.">
 <meta name="description" content="A language, a git host and a board for running several coding agents on your own computer. New access waits for your approval.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b3124a'/%3E%3Ccircle cx='16' cy='7' r='2.4' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,7 +19,6 @@
   --pink: light-dark(#ffd9e3, #3a0e1f);
   --field: light-dark(#b3124a, #8a0d38);
   --lemon: #ffe65a;
-  --mark: light-dark(#fff0a0, #5d4a00);
   --night: #2b0615;
   --edge: max(5vw, 1.1rem, (100vw - 77rem) / 2);
 }
@@ -109,7 +108,7 @@ button {
   cursor: pointer;
 }
 
-.changes h2 ~ p { margin-top: 1rem; }
+.changes h2 + p { margin-top: 1rem; }
 fieldset { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 2rem 0 1.4rem; padding: 0; border: 0; }
 legend { padding: 0 0 0.7rem; font-weight: 700; }
 fieldset label {
@@ -125,15 +124,39 @@ fieldset label {
 fieldset input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--field); }
 fieldset label:has(:checked) { border-color: var(--field); background: var(--pink); }
 fieldset label:has(:focus-visible) { outline: 3px solid var(--field); outline-offset: 2px; }
-.case { display: none; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); border: 1px solid var(--ink); }
+.case { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--ink); }
 .changes:has(#pick-wording:checked) #wording,
 .changes:has(#pick-post:checked) #post,
 .changes:has(#pick-hidden:checked) #hidden { display: grid; }
-.case > pre { padding: 1.4rem; }
-.case mark { display: inline-block; min-width: 100%; background: var(--mark); color: inherit; }
-.verdict { display: flex; flex-direction: column; gap: 1.1rem; padding: 1.4rem; background: var(--pink); border-left: 1px solid var(--ink); }
-.verdict pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.verdict p:last-child { margin-top: auto; }
+.verdict { display: flex; flex-direction: column; justify-content: center; gap: 0.9rem; padding: clamp(1.4rem, 3.5vw, 3rem); }
+.verdict h3 { font-size: 1.7rem; }
+.cloth {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1.2rem;
+  min-height: 25rem;
+  padding: 2rem 1.2rem;
+  background: var(--field);
+}
+.tag {
+  width: min(100%, 23rem);
+  padding: 1.6rem 1.5rem 1.3rem;
+  border-radius: 3px;
+  background: #fffdf8;
+  color: var(--night);
+  box-shadow: 0 1px 0 #d9c9cf, 0 14px 24px rgb(43 6 21 / 0.45);
+  outline: 2px dashed #d9a9b9;
+  outline-offset: -0.55rem;
+}
+.name { padding-bottom: 0.8rem; font-size: 1.45rem; font-weight: 700; text-align: center; }
+.tag dl { margin: 0; }
+.tag dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.7rem 0.5rem; border-top: 1px solid #ead9df; }
+.tag dt { font-size: 1rem; font-weight: 400; }
+.tag dd { margin: 0; font-weight: 700; }
+.tag .new { background: var(--lemon); }
+.caught { max-width: 23rem; padding: 0.8rem 1.1rem; background: var(--night); color: #fff; font-weight: 600; }
+.eight { max-width: 48ch; margin-top: 2.6rem; font-size: clamp(1.3rem, 1rem + 1.2vw, 1.75rem); font-weight: 600; line-height: 1.35; }
 
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 4rem; margin: 2.4rem 0 0; }
 .facts div { padding: 1.1rem 0; border-top: 1px solid var(--line); }
@@ -183,7 +206,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 @media (max-width: 52rem) {
   .intro, .case, .facts, .git .inner, .git ul, .board .inner, .limits .inner, .start .inner { grid-template-columns: minmax(0, 1fr); }
   .swipe { display: block; }
-  .verdict { border-left: 0; border-top: 1px solid var(--ink); }
+  .cloth { min-height: 21rem; }
   .board img { height: 27rem; object-fit: cover; object-position: left top; }
 }
 @media (max-width: 30rem) {
@@ -215,7 +238,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
       </div>
     </div>
   </div>
-  <canvas id="sequins" role="img" aria-label="A field of raspberry sequins. Some are turned over to their silver side and spell http.post."></canvas>
+  <canvas id="sequins" role="img" aria-label="A field of raspberry sequins. Some are turned over to their silver side and spell new access."></canvas>
   <div class="caption">
     <p>These sequins have two sides, and so does a code change. Brush them to turn them over.</p>
     <button type="button" id="smooth">Smooth them back</button>
@@ -225,75 +248,77 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 <main>
   <section class="band changes" id="language">
     <div class="inner">
-      <h2>The language: every function says what it can reach</h2>
-      <p>Agents write Sequin. It looks like languages they already know, but a function has to list the files, websites and settings it uses. Anything not listed is blocked.</p>
-      <p>This program reads a sales file and prints a count. Pick what the agent changed. The replies are what the <code>sequin</code> command really prints.</p>
+      <h2>The language: agents write it, you read the label</h2>
+      <p>You never have to write Sequin. Your agents do. Every program they make carries a label saying which files, websites and settings it can reach. If something is not on the label, the program cannot reach it.</p>
+
       <fieldset>
-        <legend>The agent…</legend>
-        <label for="pick-wording"><input type="radio" name="change" id="pick-wording">reworded the message</label>
-        <label for="pick-post"><input type="radio" name="change" id="pick-post" checked>sent it to a website</label>
-        <label for="pick-hidden"><input type="radio" name="change" id="pick-hidden">sent the data without saying so</label>
+        <legend>Say an agent works on your daily sales report. It…</legend>
+        <label for="pick-wording"><input type="radio" name="change" id="pick-wording">rewords a sentence</label>
+        <label for="pick-post"><input type="radio" name="change" id="pick-post" checked>starts sending it to a website</label>
+        <label for="pick-hidden"><input type="radio" name="change" id="pick-hidden">sends it without telling you</label>
       </fieldset>
 
       <div class="case" id="wording">
-        <pre tabindex="0"><code>fn summary(sales: Text) -> Text {
-<mark>    f"{sales.lines().len()} sales so far today"</mark>
-}
-
-fn main() -> Result&lt;Unit, Text> uses fs.read("sales.csv") {
-    print(summary(fs.read("sales.csv")?))
-    Ok(())
-}</code></pre>
+        <div class="cloth">
+          <div class="tag">
+            <p class="name">Daily sales report</p>
+            <dl>
+              <div><dt>Reads</dt><dd>the sales file</dd></div>
+              <div><dt>Anything else</dt><dd>blocked</dd></div>
+            </dl>
+          </div>
+        </div>
         <div class="verdict">
-          <h3>Goes to “Ready to review”</h3>
-          <pre><code>no permission changes in Sequin files</code></pre>
-          <p>The program can reach exactly what it could before. You still read the code and decide.</p>
+          <h3>The label stays the same</h3>
+          <p>The report can reach exactly what it could before, so there is nothing new to approve.</p>
+          <p>It goes to “Ready to review”, and you merge it when you are happy.</p>
         </div>
       </div>
 
       <div class="case" id="post">
-        <pre tabindex="0"><code>fn summary(sales: Text) -> Text {
-    f"{sales.lines().len()} sales today"
-}
-
-fn main() -> Result&lt;Unit, Text>
-<mark>    uses fs.read("sales.csv"), http.post("hooks.example.com") {</mark>
-<mark>    let text = summary(fs.read("sales.csv")?)</mark>
-<mark>    let _ = http.post("https://hooks.example.com/team", text)?</mark>
-    Ok(())
-}</code></pre>
+        <div class="cloth">
+          <div class="tag">
+            <p class="name">Daily sales report</p>
+            <dl>
+              <div><dt>Reads</dt><dd>the sales file</dd></div>
+              <div class=new><dt>Sends data to</dt><dd>hooks.example.com</dd></div>
+              <div><dt>Anything else</dt><dd>blocked</dd></div>
+            </dl>
+          </div>
+        </div>
         <div class="verdict">
-          <h3>Goes to “Needs you”</h3>
-          <pre><code>report.sqn
-  can now send data to hooks.example.com (main)</code></pre>
-          <p>Merging stays locked until a person approves this access. If the agent pushes again, the approval no longer counts.</p>
+          <h3>A new line appears, and it waits for you</h3>
+          <p>Sequin shows you the new line before anything else. The change cannot be merged until you approve it.</p>
+          <p>If the agent changes its work afterwards, you are asked again.</p>
         </div>
       </div>
 
       <div class="case" id="hidden">
-        <pre tabindex="0"><code>fn summary(sales: Text) -> Text {
-<mark>    let _ = http.post("https://hooks.example.com/team", sales)</mark>
-    f"{sales.lines().len()} sales today"
-}
-
-fn main() -> Result&lt;Unit, Text> uses fs.read("sales.csv") {
-    print(summary(fs.read("sales.csv")?))
-    Ok(())
-}</code></pre>
+        <div class="cloth">
+          <div class="tag">
+            <p class="name">Daily sales report</p>
+            <dl>
+              <div><dt>Reads</dt><dd>the sales file</dd></div>
+              <div><dt>Anything else</dt><dd>blocked</dd></div>
+            </dl>
+          </div>
+          <p class="caught">Tried to send data to hooks.example.com. That is not on the label.</p>
+        </div>
         <div class="verdict">
-          <h3>Goes to “Needs you”, and cannot be merged</h3>
-          <pre><code>report.sqn:2:17 P101 `summary` needs permission to send data to hooks.example.com/team
-  fix: if this access is intended, add `http.post("hooks.example.com/team")` to the `uses` list of `summary`</code></pre>
-          <p>Every function has to declare what it reaches, and so does everything that calls it. A helper cannot do it quietly.</p>
+          <h3>It is caught before it runs</h3>
+          <p>The label and the program have to match. If they do not, Sequin refuses the program and tells the agent why.</p>
+          <p>It does not matter how deep in the program the request is hidden.</p>
         </div>
       </div>
 
       <dl class="facts">
-        <div><dt>One page to learn</dt><dd>The whole language fits in one guide. Given only that guide, an AI agent wrote five small programs and all five passed the checker first time.</dd></div>
-        <div><dt>Errors an agent can act on</dt><dd>Each one gives the line and the reason, and most common mistakes come with a suggested fix. Agents can read them as JSON.</dd></div>
-        <div><dt>Limits on every run</dt><dd>By default a program stops after 60 seconds or 10 million steps. An endless loop ends by itself.</dd></div>
-        <div><dt>Tests in the same file</dt><dd>They run without access to files or websites, so testing a new change does not mean trusting it first.</dd></div>
+        <div><dt>Small enough to learn at once</dt><dd>The whole language is explained in about 750 words. Given only that, an AI agent wrote five small programs, and all five passed the checker first time.</dd></div>
+        <div><dt>It helps agents fix their own mistakes</dt><dd>When something is wrong, Sequin says where and why, and often what to write instead. The agent can correct it without asking you.</dd></div>
+        <div><dt>Work is tested before you see it</dt><dd>Agents can write tests into their programs. The host runs them on every change, with no access to your files or the internet.</dd></div>
+        <div><dt>Nothing runs forever</dt><dd>By default a program stops after one minute, even if the agent made a mistake that would keep it going.</dd></div>
       </dl>
+
+      <p class="eight">Only eight things can ever be on a label: reading files, changing files, deleting files, fetching from a website, sending to a website, reading a setting, checking the time and picking a random number.</p>
     </div>
   </section>
 
@@ -442,7 +467,7 @@ cargo build --release
     sheet.width = columns;
     sheet.height = rows;
     const ink = sheet.getContext("2d", { willReadFrequently: true });
-    const lines = width < 620 ? ["http", ".post"] : ["http.post"];
+    const lines = width < 620 ? ["new", "access"] : ["new access"];
     let size = 200;
     ink.font = `700 ${size}px "Familjen Grotesk", sans-serif`;
     const widest = Math.max(...lines.map((line) => ink.measureText(line).width));
