@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sequin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<main id="sign-in" hidden>
+  <form id="login-form">
+    <h1>Sequin</h1>
+    <label for="token">Access token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" required>
+    <p class="hint">Create one with <code>sequin-host person your-name</code></p>
+    <button class="primary">Sign in</button>
+    <p class="error" role="alert"></p>
+  </form>
+</main>
+
+<div id="workspace" hidden>
+  <header>
+    <h1>Sequin</h1>
+    <p id="summary" role="status"></p>
+    <nav aria-label="Board actions">
+      <button type="button" id="notify" hidden>Turn on notifications</button>
+      <button type="button" data-open="repo-dialog">New repository</button>
+      <button type="button" data-open="agent-dialog">New agent</button>
+      <button type="button" data-open="task-dialog" class="primary">New task</button>
+      <button type="button" id="sign-out">Sign out</button>
+    </nav>
+  </header>
+  <p id="banner" class="banner" role="alert" hidden></p>
+  <main id="board"></main>
+</div>
+
+<dialog id="task-dialog" aria-labelledby="task-heading">
+  <form data-action="/api/tasks">
+    <h2 id="task-heading">New task</h2>
+    <label>Title <input name="title" maxlength="200" required autofocus></label>
+    <label>What should the agent do? <textarea name="prompt" rows="6"></textarea></label>
+    <div class="pair">
+      <label>Repository <select name="repo" required></select></label>
+      <label>Agent <select name="agent" required></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="start" checked> Start right away</label>
+    <p class="error" role="alert"></p>
+    <footer><button type="button" data-close>Cancel</button><button class="primary">Create task</button></footer>
+  </form>
+</dialog>
+
+<dialog id="repo-dialog" aria-labelledby="repo-heading">
+  <form data-action="/api/repos">
+    <h2 id="repo-heading">New repository</h2>
+    <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]*" maxlength="60" required autofocus autocapitalize="off" spellcheck="false"></label>
+    <p class="hint">Lowercase letters, digits and dashes.</p>
+    <p class="error" role="alert"></p>
+    <footer><button type="button" data-close>Cancel</button><button class="primary">Create repository</button></footer>
+  </form>
+</dialog>
+
+<dialog id="agent-dialog" aria-labelledby="agent-heading">
+  <form data-action="/api/agents">
+    <h2 id="agent-heading">New agent</h2>
+    <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]*" maxlength="60" required autofocus autocapitalize="off" spellcheck="false"></label>
+    <label>Command, one word per line <textarea name="command" rows="4" required spellcheck="false"></textarea></label>
+    <p class="hint">Any agent that speaks the Agent Client Protocol. The command runs on this computer as you, so only add programs you trust.</p>
+    <p class="error" role="alert"></p>
+    <footer><button type="button" data-close>Cancel</button><button class="primary">Add agent</button></footer>
+  </form>
+</dialog>
+
+<dialog id="detail" aria-labelledby="detail-heading">
+  <div id="detail-body"></div>
+</dialog>
+</body>
+</html>
