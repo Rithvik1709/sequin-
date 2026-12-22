@@ -9,6 +9,7 @@ Sequin limits and shows what agent-written code can reach. It does not make that
 - **Pushed code** is only run for its tests, with no permissions, inside an operating system sandbox without network access. With no sandbox available, the tests are reported as not run and the merge is blocked.
 - **New permissions** need a person's approval. Approval covers one exact commit, so a later push needs a new one.
 - **Agent tokens** work for one repository and one branch, and end with the run.
+- **Agents can only reach teammates in the same repository.** Each run may send 20 messages and hand over 3 tasks. Messages can restart a finished agent 3 times, then a person has to. A person starts every handed-over task.
 - **`main`** accepts one first push. After that it changes only by merging on the board.
 - **The host** listens on this computer only.
 
@@ -18,6 +19,7 @@ Sequin limits and shows what agent-written code can reach. It does not make that
 - **An allowed site can still leak data.** A GET request can carry data in its address, and an approved POST can send anything the program can read.
 - **Existing permissions can be misused.** The diff shows new access, not new behaviour within old access.
 - **Agents run as you.** The sandbox keeps them out of the host's data and each other's folders. It does not keep them from your other files, your logins or the network. Do not give an agent work you would not let it do in your terminal.
+- **One agent can mislead another.** Messages are marked as coming from a teammate, not from you, but an agent may still follow a bad one. Permission requests and reviews still apply.
 - **Memory has no fixed limit.** Steps and text size bound it only loosely.
 - **Files can change during a check.** Another program that swaps a folder for a link at the right moment could get past a path check.
 - **Links to the same file** (hard links) inside an allowed folder are treated as inside it.

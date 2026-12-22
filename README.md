@@ -27,6 +27,23 @@ git push sequin main
 
 Create a task on the board to start an agent. It works in its own copy, on its own branch.
 
+## Agents working together
+
+Every running agent gets five tools: `team` shows who is working on what, `send_message` and `read_messages` let agents talk, `pick_up` takes a message posted for any agent, and `hand_over` creates a task for another agent. You see the messages on the cards.
+
+- A message to a busy agent arrives when its turn ends. A message to a finished agent starts it again, up to 3 times before you need to step in.
+- Handed-over tasks wait in "To do" until you start them.
+
+### Message any agent yourself
+
+Post a message on the board and the next agent to finish a turn in that repository picks it up. If no agent is running, it waits, and you can start one on it with a button. Three ways to post:
+
+- On the board, press `/` and write in the message bar. You can also pick one agent there.
+- In an agent's message box, start with `/board`.
+- In a terminal, run `sequin-host board "your message"`. Set `SEQUIN_DATA` to your data folder if you are somewhere else.
+
+For `/board` in Claude Code, copy `.claude/commands/board.md` to `~/.claude/commands/`, put `target/release` on your `PATH`, and set `SEQUIN_DATA` to the full path of `data`.
+
 ## Write Sequin
 
 ```

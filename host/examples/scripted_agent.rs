@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, Lines, StdinLock, Write};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 type Input<'a> = Lines<StdinLock<'a>>;
@@ -44,7 +45,49 @@ fn ask(input: &mut Input, title: &str) -> Value {
     }
 }
 
-fn perform(input: &mut Input, prompt: &str) -> &'static str {
+fn use_tool(server: &Value, name: &str, arguments: &str) -> String {
+    let mut command = Command::new(server["command"].as_str().unwrap_or_default());
+    for argument in server["args"].as_array().into_iter().flatten() {
+        command.arg(argument.as_str().unwrap_or_default());
+    }
+    for setting in server["env"].as_array().into_iter().flatten() {
+        command.env(
+            setting["name"].as_str().unwrap_or_default(),
+            setting["value"].as_str().unwrap_or_default(),
+        );
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the tool server did not start");
+    let arguments: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let mut requests = child.stdin.take().expect("no input");
+    for request in [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
+    ] {
+        writeln!(requests, "{request}").expect("the tool server stopped");
+    }
+    drop(requests);
+    let output = child
+        .wait_with_output()
+        .expect("the tool server did not finish");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|reply| reply["id"] == 3)
+        .and_then(|reply| {
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "no reply".to_owned())
+}
+
+fn perform(input: &mut Input, tools: &Value, prompt: &str) -> &'static str {
     for line in prompt.lines() {
         let Some((word, rest)) = line.split_once(' ') else {
             continue;
@@ -76,13 +119,18 @@ fn perform(input: &mut Input, prompt: &str) -> &'static str {
                 }
             }
             "CHECK" => {
-                let output = std::process::Command::new("sequin")
-                    .args(["check", rest])
-                    .output();
+                let output = Command::new("sequin").args(["check", rest]).output();
                 let text = match output {
                     Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
                     Err(error) => format!("could not run sequin: {error}"),
                 };
+                update(json!({
+                    "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text }
+                }));
+            }
+            "TOOL" => {
+                let (name, arguments) = rest.split_once(' ').unwrap_or((rest, "{}"));
+                let text = format!("{name}: {}\n", use_tool(tools, name, arguments));
                 update(json!({
                     "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text }
                 }));
@@ -101,16 +149,20 @@ fn perform(input: &mut Input, prompt: &str) -> &'static str {
 fn main() {
     let mut input = std::io::stdin().lock().lines();
     let mut mode = "auto".to_owned();
+    let mut tools = Value::Null;
     while let Some(message) = receive(&mut input) {
         let result = match message["method"].as_str() {
             Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
-            Some("session/new") => json!({
-                "sessionId": "scripted",
-                "modes": {
-                    "currentModeId": "auto",
-                    "availableModes": [{ "id": "auto", "name": "Auto" }, { "id": "default", "name": "Ask" }]
-                }
-            }),
+            Some("session/new") => {
+                tools = message["params"]["mcpServers"][0].clone();
+                json!({
+                    "sessionId": "scripted",
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [{ "id": "auto", "name": "Auto" }, { "id": "default", "name": "Ask" }]
+                    }
+                })
+            }
             Some("session/set_mode") => {
                 mode = message["params"]["modeId"]
                     .as_str()
@@ -127,7 +179,7 @@ fn main() {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                let reason = perform(&mut input, &prompt);
+                let reason = perform(&mut input, &tools, &prompt);
                 update(json!({
                     "sessionUpdate": "usage_update", "used": 10, "size": 100,
                     "cost": { "amount": 0.02, "currency": "USD" }

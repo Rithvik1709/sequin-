@@ -26,7 +26,7 @@ cargo build --release
 ./target/release/sequin-host serve
 ```
 
-Set the email before the first commit: git does not carry it over with a clone. The tests should show 20 passing.
+Set the email before the first commit: git does not carry it over with a clone. The tests should show 22 passing.
 
 Open http://127.0.0.1:7070 and sign in with the token printed by the `person` command. The [README](README.md) shows how to push a repository to the host.
 
@@ -46,6 +46,9 @@ Open http://127.0.0.1:7070 and sign in with the token printed by the `person` co
 - Claude Code is the first agent, connected through the Agent Client Protocol (ACP).
 - Rust, with an interpreter first. Storage is SQLite.
 - A person must approve new permissions. Approval covers one exact commit.
+- Agents can message each other. A message restarts a finished agent, at most 3 times until a person starts it again. Limits per run: 20 messages, 3 handovers.
+- Only a person starts a handed-over task.
+- A person or agent can post a message for any agent. The next agent to finish a turn in that repository takes it, and nobody else gets it.
 - `main` accepts one first push, then changes only by merging on the board.
 
 ## Where things stand
@@ -54,12 +57,13 @@ Plan steps 2 to 6 have a working first version. From step 1, the examples, guide
 
 | Checked | Result |
 |---|---|
-| Automated tests | 20 pass: 16 language, 4 full host flows |
+| Automated tests | 22 pass: 16 language, 6 full host flows |
 | Demo flow: ask, allow, flag new access, approve, merge | Passes with a scripted agent |
 | Board in Chrome, wide and narrow | Looked at by hand, works |
 | Another AI agent writing Sequin from the guide | 5 of 5 small programs passed `check` first time |
 | Real Claude Code from the board | Did one small task: asked, wrote a correct program, approved, merged. 30 seconds, about $0.29 |
 | Real Claude Code: stop, messages, two at once | **Not tested**; these pass with the scripted agent |
+| Agents messaging, waking and handing work to each other, and picking up board messages | Passes with scripted agents; **not tried with real Claude Code** |
 | Linux | **Not tested** |
 | Codex and Gemini CLI | **Not tested** |
 
@@ -69,15 +73,17 @@ Known limits:
 - Agents run as you. They can reach your other files and the internet, but not the host's private data.
 - A message sent to a working agent waits until its turn ends.
 - Agents can run `sequin` because the host adds its own folder to their `PATH`. Build the whole workspace so that both programs sit together.
+- If no agent is running, a board message waits until you start one on it.
 - "Try again" keeps the agent's folder but starts a new conversation.
 
 ## Next
 
 1. With real Claude Code: check that it now runs `sequin check` and `sequin test` itself, then try stop, messages and two agents at once.
 2. Finish step 7: try Codex and Gemini CLI, and add a merge queue that tests again against the latest `main`.
-3. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
-4. Consider permission checks for Python, since most agents write Python or TypeScript.
-5. Test on Linux with bubblewrap.
+3. Try two real Claude Code agents that message each other and hand over a task.
+4. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
+5. Consider permission checks for Python, since most agents write Python or TypeScript.
+6. Test on Linux with bubblewrap.
 
 The research report also advises testing whether people want this before building much more. That has not been done.
 
@@ -96,6 +102,8 @@ The research report also advises testing whether people want this before buildin
 | Git rules and merging | `host/src/git.rs` |
 | Review checks | `host/src/review.rs`, `app.rs` |
 | Talking to agents | `host/src/runner.rs` |
+| Agents talking to each other | `host/src/team.rs` (rules), `tools.rs` (the tools agents see) |
+| `/board` command for Claude Code | `.claude/commands/board.md`, `sequin-host board` in `host/src/main.rs` |
 | Sandbox | `host/src/sandbox.rs` |
 | Web addresses and sign-in | `host/src/web.rs` |
 

@@ -2,6 +2,7 @@ use crate::app::{Shared, sync};
 use crate::error::{Error, Result};
 use crate::sandbox::agent_command;
 use crate::store::{DAY, Owner, Task};
+use crate::{team, tools};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use serde::Serialize;
@@ -127,6 +128,9 @@ pub fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
         if let Err(error) = app.store.end_task(id, status, &note) {
             eprintln!("could not record the end of task {id}: {}", error.message);
         }
+        if status == "done" && app.store.has_unread(id).unwrap_or_default() {
+            let _ = team::wake(&app, id);
+        }
     });
     Ok(())
 }
@@ -141,10 +145,20 @@ async fn work(
     let folder = app.data.join("work").join(task.id.to_string());
     std::fs::create_dir_all(&folder)?;
     let token = app.store.issue_token(Owner::Task(task.id), DAY)?;
+    let tools = json!([{
+        "name": "sequin",
+        "command": std::env::current_exe()?.to_string_lossy(),
+        "args": ["tools"],
+        "env": [
+            { "name": tools::URL, "value": format!("http://127.0.0.1:{}/agent", app.port) },
+            { "name": tools::TOKEN, "value": token }
+        ]
+    }]);
     let workspace = Workspace {
         app,
         task,
         folder,
+        tools,
         url: format!(
             "http://sequin:{token}@127.0.0.1:{}/git/{}.git",
             app.port, task.repo
@@ -153,7 +167,7 @@ async fn work(
     app.store.set_step(task.id, "Copying the repository")?;
     workspace.script(PREPARE).await?;
     let mut session = Session::open(&workspace, command, orders).await?;
-    let outcome = session.converse(first_prompt(&workspace, message)).await;
+    let outcome = session.converse(first_prompt(&workspace, message)?).await;
     session.close().await;
     if matches!(outcome?, End::Stopped) {
         return Ok((
@@ -163,6 +177,16 @@ async fn work(
     }
     app.store.set_step(task.id, "Pushing the change")?;
     if workspace.script(FINISH).await? == NOTHING_TO_PUSH {
+        let next = app
+            .store
+            .handovers()?
+            .into_iter()
+            .filter(|(_, from, _)| *from == task.id)
+            .map(|(next, _, _)| next)
+            .max();
+        if let Some(next) = next {
+            return Ok(("handed_over", format!("Handed over to task {next}.")));
+        }
         return Ok((
             "failed",
             "The agent finished without changing any files.".to_owned(),
@@ -173,7 +197,7 @@ async fn work(
     Ok(("done", String::new()))
 }
 
-fn first_prompt(workspace: &Workspace, message: Option<String>) -> String {
+fn first_prompt(workspace: &Workspace, message: Option<String>) -> Result<String> {
     let task = workspace.task;
     let mut prompt = format!(
         "{}\n\n{}\n\nWork only inside this folder. Do not push; your work is committed and pushed for you when you finish.",
@@ -183,6 +207,12 @@ fn first_prompt(workspace: &Workspace, message: Option<String>) -> String {
         prompt.push_str(&format!(
             "\n\nThis folder already holds earlier work on this task. New instructions:\n{message}"
         ));
+    }
+    prompt.push_str("\n\nOther agents may be working in this repository. Use the `sequin` tools when it helps: `team` shows who is working on what, `send_message` and `read_messages` let you coordinate, `pick_up` takes a message posted for any agent, and `hand_over` creates a task for another agent. If you expect to edit something others may also be editing, check `team` first.");
+    let mail = workspace.app.store.unread(task.id)?;
+    if !mail.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&team::letter(&mail));
     }
     let mentions = format!("{} {}", task.title, task.prompt).to_lowercase();
     let uses_sequin = mentions.contains("sequin")
@@ -195,13 +225,14 @@ fn first_prompt(workspace: &Workspace, message: Option<String>) -> String {
         prompt.push_str("\n\nSequin files end in .sqn. The `sequin` command is installed: before you finish, run `sequin check FILE` and `sequin test FILE` on each one you changed and fix what they report. This is the whole language:\n\n");
         prompt.push_str(LANGUAGE_GUIDE);
     }
-    prompt
+    Ok(prompt)
 }
 
 struct Workspace<'a> {
     app: &'a Shared,
     task: &'a Task,
     folder: PathBuf,
+    tools: Value,
     url: String,
 }
 
@@ -248,6 +279,7 @@ struct Session<'a> {
     task: i64,
     folder: PathBuf,
     child: Child,
+    tools: Value,
     input: ChildStdin,
     lines: UnboundedReceiver<Value>,
     orders: UnboundedReceiver<Order>,
@@ -312,6 +344,7 @@ impl<'a> Session<'a> {
             app: workspace.app,
             task: workspace.task.id,
             folder: workspace.folder.clone(),
+            tools: workspace.tools.clone(),
             child,
             input,
             lines,
@@ -340,7 +373,8 @@ impl<'a> Session<'a> {
             )
             .await?;
             let folder = self.folder.to_string_lossy().into_owned();
-            self.call("session/new", json!({ "cwd": folder, "mcpServers": [] }))
+            let tools = self.tools.clone();
+            self.call("session/new", json!({ "cwd": folder, "mcpServers": tools }))
                 .await
         };
         let opened = timeout(START_TIME, begin)
@@ -382,6 +416,14 @@ impl<'a> Session<'a> {
             }
             while let Ok(order) = self.orders.try_recv() {
                 self.obey(order).await?;
+            }
+            if self.queued.is_empty() {
+                let mail = self.app.store.unread(self.task)?;
+                if !mail.is_empty() {
+                    self.queued.push_back(team::letter(&mail));
+                } else if let Some(post) = self.app.store.pick_up(self.task, None)? {
+                    self.queued.push_back(team::notice(&post));
+                }
             }
         }
         Ok(End::Finished)

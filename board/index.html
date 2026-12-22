@@ -34,6 +34,14 @@
     </nav>
   </header>
   <p id="banner" class="banner" role="alert" hidden></p>
+  <form id="post-form">
+    <label for="post-to">Message</label>
+    <select id="post-to" name="to"></select>
+    <label for="post-text" class="unseen">Message text</label>
+    <input id="post-text" name="text" maxlength="4000" placeholder="Press / to write a message" required autocomplete="off">
+    <button>Send</button>
+  </form>
+  <section id="posts" aria-label="Messages waiting for any agent" hidden></section>
   <main id="board"></main>
 </div>
 

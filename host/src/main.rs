@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 use sequin_host::app::{App, sync_later};
 use sequin_host::error::{Error, Result};
 use sequin_host::store::{DAY, Owner, Store, valid_name};
-use sequin_host::{git, sandbox, web};
+use sequin_host::{git, sandbox, team, tools, web};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ struct Cli {
     #[arg(
         long,
         default_value = "data",
+        env = "SEQUIN_DATA",
         global = true,
         help = "Where everything is stored"
     )]
@@ -29,8 +30,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true, about = "Tools the host gives to its agents")]
+    Tools,
     #[command(about = "Create a person, or replace their access token")]
     Person { name: String },
+    #[command(about = "Post a message for any agent, or list the messages that are waiting")]
+    Board {
+        #[arg(help = "The message; leave it out to list what is waiting")]
+        message: Vec<String>,
+        #[arg(long, help = "Which repository; not needed when there is only one")]
+        repo: Option<String>,
+        #[arg(
+            long = "as",
+            default_value = "you",
+            help = "The name to show as the sender"
+        )]
+        sender: String,
+    },
     #[command(about = "Start the host on this computer")]
     Serve {
         #[arg(long, default_value_t = 7070)]
@@ -59,9 +75,61 @@ fn prepare(data: &Path) -> Result<(PathBuf, Store)> {
     Ok((data, store))
 }
 
+fn board(data: &Path, message: &str, repo: Option<&str>, sender: &str) -> Result<()> {
+    let database = data.join("sequin.db");
+    if !database.is_file() {
+        return Err(Error::missing(format!(
+            "there is no Sequin Host data in {}; use --data or SEQUIN_DATA to say where it is",
+            data.display()
+        )));
+    }
+    let store = Store::open(&database)?;
+    if message.trim().is_empty() {
+        let mut waiting: Vec<_> = store
+            .posts()?
+            .into_iter()
+            .filter(|post| post.task.is_none() && repo.is_none_or(|repo| repo == post.repo))
+            .collect();
+        waiting.reverse();
+        if waiting.is_empty() {
+            println!("No messages are waiting.");
+        }
+        for post in waiting {
+            println!("{} ({}): {}", post.author, post.repo, post.text);
+        }
+        return Ok(());
+    }
+    let repos = store.repos()?;
+    let repo = match (repo, repos.as_slice()) {
+        (Some(repo), _) => repo,
+        (None, [only]) => only,
+        (None, _) => {
+            return Err(Error::invalid(format!(
+                "choose a repository with --repo: {}",
+                repos.join(", ")
+            )));
+        }
+    };
+    store.add_post(repo, valid_name(sender)?, team::text(message)?)?;
+    println!("Posted to {repo}. The next free agent there picks it up.");
+    Ok(())
+}
+
 async fn run(cli: Cli) -> Result<()> {
+    if matches!(cli.command, Command::Tools) {
+        return tools::serve();
+    }
+    if let Command::Board {
+        message,
+        repo,
+        sender,
+    } = &cli.command
+    {
+        return board(&cli.data, &message.join(" "), repo.as_deref(), sender);
+    }
     let (data, store) = prepare(&cli.data)?;
     match cli.command {
+        Command::Tools | Command::Board { .. } => Ok(()),
         Command::Person { name } => {
             let id = store.person(valid_name(&name)?)?;
             let token = store.issue_token(Owner::Access(id), 365 * DAY)?;

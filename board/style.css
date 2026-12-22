@@ -82,6 +82,13 @@ header {
 
 #summary { flex: 1; color: var(--muted); }
 nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#post-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem 0; }
+#post-form select { width: auto; max-width: 20rem; margin: 0; background: var(--surface); }
+#post-form input { flex: 1 1 14rem; width: auto; margin: 0; background: var(--surface); }
+#posts { display: grid; gap: 0.5rem; padding: 0.75rem 1rem 0; }
+.post { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.6rem 0.75rem; border: 1px dashed var(--muted); border-radius: 8px; }
+.post p { flex: 1 1 18rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .banner { padding: 0.6rem 1rem; background: var(--alert-surface); color: var(--alert); }
 
 #board {
@@ -114,6 +121,7 @@ nav { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .card h3 button:hover { text-decoration: underline; }
 .card h3 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .meta { color: var(--muted); font-size: 0.85rem; }
+.chat { padding-left: 0.6rem; border-left: 2px solid var(--line); font-size: 0.9rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .question, .gains { display: grid; gap: 0.4rem; padding: 0.6rem; border-radius: 6px; background: var(--alert-surface); }
 .gains li::marker { color: var(--alert); }

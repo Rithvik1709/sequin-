@@ -53,6 +53,33 @@ CREATE TABLE IF NOT EXISTS changes (
     merged_by TEXT,
     UNIQUE (repo_id, branch)
 );
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    from_task INTEGER NOT NULL REFERENCES tasks(id),
+    to_task INTEGER NOT NULL REFERENCES tasks(id),
+    at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS messages_by_reader ON messages(to_task, read);
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY,
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    author TEXT NOT NULL,
+    from_task INTEGER REFERENCES tasks(id),
+    at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    task_id INTEGER REFERENCES tasks(id)
+);
+CREATE INDEX IF NOT EXISTS posts_waiting ON posts(repo_id, task_id);
+CREATE TABLE IF NOT EXISTS wakes (
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id), count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS handovers (
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id),
+    from_task INTEGER NOT NULL REFERENCES tasks(id),
+    at INTEGER NOT NULL
+);
 ";
 
 pub const DAY: i64 = 86_400;
@@ -107,6 +134,35 @@ pub struct Change {
 pub struct Event {
     pub at: i64,
     pub kind: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Mail {
+    #[serde(rename = "from_task")]
+    pub task: i64,
+    #[serde(rename = "from_agent")]
+    pub agent: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Post {
+    pub id: i64,
+    pub repo: String,
+    pub author: String,
+    pub from_task: Option<i64>,
+    pub at: i64,
+    pub text: String,
+    pub task: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Exchange {
+    pub from_task: i64,
+    pub from_agent: String,
+    pub to_task: i64,
+    pub to_agent: String,
     pub text: String,
 }
 
@@ -165,6 +221,21 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
         currency: row.get(9)?,
         started_at: row.get(10)?,
         finished_at: row.get(11)?,
+    })
+}
+
+const POST_COLUMNS: &str = "SELECT posts.id, repos.name, author, from_task, at, text, task_id
+    FROM posts JOIN repos ON repos.id = repo_id";
+
+fn post(row: &Row) -> rusqlite::Result<Post> {
+    Ok(Post {
+        id: row.get(0)?,
+        repo: row.get(1)?,
+        author: row.get(2)?,
+        from_task: row.get(3)?,
+        at: row.get(4)?,
+        text: row.get(5)?,
+        task: row.get(6)?,
     })
 }
 
@@ -407,6 +478,244 @@ impl Store {
             })?
             .collect::<Rows<_>>()?;
         Ok(events)
+    }
+
+    pub fn send_message(&self, from: &Task, to: i64, text: &str, limit: usize) -> Result<bool> {
+        let added = self.lock().execute(
+            "INSERT INTO messages (from_task, to_task, at, text)
+             SELECT ?1, ?2, ?3, ?4
+             WHERE (SELECT COUNT(*) FROM messages WHERE from_task = ?1 AND at >= ?5)
+                 + (SELECT COUNT(*) FROM posts WHERE from_task = ?1 AND at >= ?5) < ?6",
+            params![
+                from.id,
+                to,
+                now(),
+                text,
+                from.started_at.unwrap_or_default(),
+                limit as i64
+            ],
+        )?;
+        Ok(added == 1)
+    }
+
+    pub fn has_unread(&self, task: i64) -> Result<bool> {
+        Ok(self.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE to_task = ?1 AND read = 0)",
+            [task],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn wake(&self, task: i64, limit: i64) -> Result<bool> {
+        let changed = self.lock().execute(
+            "INSERT INTO wakes (task_id, count) VALUES (?1, 1)
+             ON CONFLICT (task_id) DO UPDATE SET count = count + 1 WHERE count < ?2",
+            [task, limit],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn reset_wakes(&self, task: i64) -> Result<()> {
+        self.lock()
+            .execute("DELETE FROM wakes WHERE task_id = ?1", [task])?;
+        Ok(())
+    }
+
+    pub fn add_post(&self, repo: &str, person: &str, text: &str) -> Result<i64> {
+        let db = self.lock();
+        let added = db.execute(
+            "INSERT INTO posts (repo_id, author, at, text) SELECT id, ?2, ?3, ?4 FROM repos WHERE name = ?1",
+            params![repo, person, now(), text],
+        )?;
+        if added == 0 {
+            return Err(Error::missing(format!(
+                "there is no repository called `{repo}`"
+            )));
+        }
+        Ok(db.last_insert_rowid())
+    }
+
+    pub fn add_agent_post(&self, from: &Task, text: &str, limit: usize) -> Result<bool> {
+        let added = self.lock().execute(
+            "INSERT INTO posts (repo_id, author, from_task, at, text)
+             SELECT repo_id, ?2, ?1, ?3, ?4 FROM tasks WHERE id = ?1
+                 AND (SELECT COUNT(*) FROM messages WHERE from_task = ?1 AND at >= ?5)
+                 + (SELECT COUNT(*) FROM posts WHERE from_task = ?1 AND at >= ?5) < ?6",
+            params![
+                from.id,
+                from.agent,
+                now(),
+                text,
+                from.started_at.unwrap_or_default(),
+                limit as i64
+            ],
+        )?;
+        Ok(added == 1)
+    }
+
+    pub fn posts(&self) -> Result<Vec<Post>> {
+        let db = self.lock();
+        let mut query = db.prepare(&format!("{POST_COLUMNS} ORDER BY posts.id DESC LIMIT 300"))?;
+        let posts = query.query_map([], post)?.collect::<Rows<_>>()?;
+        Ok(posts)
+    }
+
+    pub fn pick_up(&self, task: i64, wanted: Option<i64>) -> Result<Option<Post>> {
+        let mut db = self.lock();
+        let work = db.transaction()?;
+        let found = work
+            .query_row(
+                &format!(
+                    "{POST_COLUMNS} WHERE task_id IS NULL AND (?2 IS NULL OR posts.id = ?2)
+                     AND repo_id = (SELECT repo_id FROM tasks WHERE id = ?1)
+                     AND from_task IS NOT ?1 ORDER BY posts.id LIMIT 1"
+                ),
+                params![task, wanted],
+                post,
+            )
+            .optional()?;
+        if let Some(found) = &found {
+            work.execute(
+                "UPDATE posts SET task_id = ?2 WHERE id = ?1",
+                [found.id, task],
+            )?;
+            work.execute(
+                "INSERT INTO events (task_id, at, kind, text) VALUES (?1, ?2, 'picked_up', ?3)",
+                params![
+                    task,
+                    now(),
+                    format!("from {} on the board: {}", found.author, found.text)
+                ],
+            )?;
+        }
+        work.commit()?;
+        Ok(found)
+    }
+
+    pub fn delete_unstarted(&self, task: i64) -> Result<()> {
+        self.lock().execute(
+            "DELETE FROM tasks WHERE id = ?1 AND started_at IS NULL",
+            [task],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_post(&self, id: i64) -> Result<bool> {
+        let removed = self
+            .lock()
+            .execute("DELETE FROM posts WHERE id = ?1 AND task_id IS NULL", [id])?;
+        Ok(removed == 1)
+    }
+
+    pub fn unread(&self, task: i64) -> Result<Vec<Mail>> {
+        let mut db = self.lock();
+        let work = db.transaction()?;
+        let mail = work
+            .prepare(
+                "SELECT from_task, agents.name, text FROM messages
+                 JOIN tasks ON tasks.id = from_task JOIN agents ON agents.id = agent_id
+                 WHERE to_task = ?1 AND read = 0 ORDER BY messages.id",
+            )?
+            .query_map([task], |row| {
+                Ok(Mail {
+                    task: row.get(0)?,
+                    agent: row.get(1)?,
+                    text: row.get(2)?,
+                })
+            })?
+            .collect::<Rows<Vec<_>>>()?;
+        for message in &mail {
+            work.execute(
+                "INSERT INTO events (task_id, at, kind, text) VALUES (?1, ?2, 'received', ?3)",
+                params![
+                    task,
+                    now(),
+                    format!(
+                        "from {} (task {}): {}",
+                        message.agent, message.task, message.text
+                    )
+                ],
+            )?;
+        }
+        work.execute(
+            "UPDATE messages SET read = 1 WHERE to_task = ?1 AND read = 0",
+            [task],
+        )?;
+        work.commit()?;
+        Ok(mail)
+    }
+
+    pub fn latest_messages(&self) -> Result<Vec<Exchange>> {
+        let db = self.lock();
+        let mut query = db.prepare(
+            "SELECT from_task, senders.name, to_task, readers.name, substr(text, 1, 200) FROM messages
+             JOIN tasks AS sent ON sent.id = from_task JOIN agents AS senders ON senders.id = sent.agent_id
+             JOIN tasks AS got ON got.id = to_task JOIN agents AS readers ON readers.id = got.agent_id
+             ORDER BY messages.id DESC LIMIT 300",
+        )?;
+        let messages = query
+            .query_map([], |row| {
+                Ok(Exchange {
+                    from_task: row.get(0)?,
+                    from_agent: row.get(1)?,
+                    to_task: row.get(2)?,
+                    to_agent: row.get(3)?,
+                    text: row.get(4)?,
+                })
+            })?
+            .collect::<Rows<_>>()?;
+        Ok(messages)
+    }
+
+    pub fn hand_over(
+        &self,
+        from: &Task,
+        agent: &str,
+        title: &str,
+        prompt: &str,
+        limit: usize,
+    ) -> Result<i64> {
+        let mut db = self.lock();
+        let work = db.transaction()?;
+        let made: i64 = work.query_row(
+            "SELECT COUNT(*) FROM handovers WHERE from_task = ?1 AND at >= ?2",
+            params![from.id, from.started_at.unwrap_or_default()],
+            |row| row.get(0),
+        )?;
+        if made >= limit as i64 {
+            return Err(Error::conflict(format!(
+                "you have handed over {limit} tasks in this run, which is the limit"
+            )));
+        }
+        let added = work.execute(
+            "INSERT INTO tasks (repo_id, agent_id, title, prompt)
+             SELECT repos.id, agents.id, ?3, ?4 FROM repos, agents WHERE repos.name = ?1 AND agents.name = ?2",
+            params![from.repo, agent, title, prompt],
+        )?;
+        if added == 0 {
+            return Err(Error::missing(format!(
+                "there is no agent called `{agent}`"
+            )));
+        }
+        let id = work.last_insert_rowid();
+        work.execute(
+            "INSERT INTO handovers (task_id, from_task, at) VALUES (?1, ?2, ?3)",
+            [id, from.id, now()],
+        )?;
+        work.commit()?;
+        Ok(id)
+    }
+
+    pub fn handovers(&self) -> Result<Vec<(i64, i64, String)>> {
+        let db = self.lock();
+        let mut query = db.prepare(
+            "SELECT task_id, from_task, agents.name FROM handovers
+             JOIN tasks ON tasks.id = from_task JOIN agents ON agents.id = agent_id",
+        )?;
+        let handovers = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Rows<_>>()?;
+        Ok(handovers)
     }
 
     pub fn changes(&self) -> Result<Vec<Change>> {

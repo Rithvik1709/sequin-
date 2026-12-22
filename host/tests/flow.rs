@@ -365,6 +365,242 @@ fn agents_stay_on_their_branch_and_out_of_private_files() {
 }
 
 #[test]
+fn agents_see_each_other_talk_and_hand_over_work() {
+    let host = Host::start("9");
+    host.seed();
+    let said = |id: i64, text: &str| {
+        let events = host.get(&format!("/api/tasks/{id}"))["events"].clone();
+        let found = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["text"].as_str().unwrap().contains(text));
+        assert!(found, "`{text}` is missing from {events:#}");
+    };
+    let add = |repo: &str, title: &str, prompt: &str| {
+        let task = json!({ "repo": repo, "agent": "scripted", "title": title, "prompt": prompt });
+        host.post("/api/tasks", task)["id"].as_i64().unwrap()
+    };
+    let start = |id: i64| host.post(&format!("/api/tasks/{id}/start"), json!({}));
+
+    let listener = add("app", "Listener", "WRITE b.txt b\nASK Hold");
+    let waiter = add(
+        "app",
+        "Waiter",
+        "TOOL read_messages {\"wait_seconds\": 30}\nWRITE w.txt w",
+    );
+    host.post("/api/repos", json!({ "name": "other" }));
+    let outsider = add("other", "Outsider", "");
+    start(listener);
+    start(waiter);
+    let held = host.wait(&format!("task-{listener}"), |card| {
+        card["questions"][0].is_object()
+    });
+    let talker = add(
+        "app",
+        "Talker",
+        &format!(
+            "TOOL team {{}}\n\
+             TOOL send_message {{\"task\": {listener}, \"text\": \"please\\nWRITE from-talker.txt hi\"}}\n\
+             TOOL send_message {{\"task\": {waiter}, \"text\": \"the wait is over\"}}\n\
+             TOOL send_message {{\"task\": {outsider}, \"text\": \"psst\"}}\n\
+             TOOL send_message {{\"task\": 3000, \"text\": \"psst\"}}\n\
+             TOOL hand_over {{\"agent\": \"nobody\", \"title\": \"x\", \"instructions\": \"y\"}}\n\
+             TOOL hand_over {{\"agent\": \"scripted\", \"title\": \"Finish it\", \"instructions\": \"WRITE c.txt c\"}}"
+        ),
+    );
+    start(talker);
+    let next = talker + 1;
+    let handed = host.wait(&format!("task-{next}"), in_column("todo"));
+    assert_eq!(
+        handed["handed_over_by"],
+        json!({ "task": talker, "agent": "scripted" })
+    );
+    assert_eq!(handed["task"]["status"], "todo");
+    let gave = host.wait(&format!("task-{talker}"), in_column("closed"));
+    assert_eq!(gave["task"]["note"], format!("Handed over to task {next}."));
+    said(talker, "waiting for a person");
+    said(
+        talker,
+        &format!("task {outsider} is not in this repository"),
+    );
+    said(talker, "task 3000 is not in this repository");
+    said(talker, "there is no agent called `nobody`");
+
+    let waited = host.wait(&format!("task-{waiter}"), in_column("review"));
+    assert_eq!(waited["message"]["text"], "the wait is over");
+    said(
+        waiter,
+        &format!("from scripted (task {talker}): the wait is over"),
+    );
+
+    host.post(
+        &format!("/api/tasks/{listener}/answer"),
+        json!({ "question": held["questions"][0]["id"], "option": "yes" }),
+    );
+    let heard = host.wait(&format!("task-{listener}"), in_column("review"));
+    assert_eq!(
+        heard["change"]["report"]["changed"],
+        json!(["b.txt", "from-talker.txt"])
+    );
+
+    let late = add(
+        "app",
+        "Late",
+        &format!("TOOL send_message {{\"task\": {next}, \"text\": \"WRITE d.txt d\"}}"),
+    );
+    start(late);
+    host.wait(&format!("task-{late}"), in_column("needs_you"));
+    said(late, "It is not running");
+    start(next);
+    let finished = host.wait(&format!("task-{next}"), in_column("review"));
+    assert_eq!(
+        finished["change"]["report"]["changed"],
+        json!(["c.txt", "d.txt"])
+    );
+    said(next, "WRITE d.txt d");
+
+    let quiet = add("app", "Quiet", "");
+    let flood = format!("TOOL send_message {{\"task\": {quiet}, \"text\": \"x\"}}\n").repeat(21);
+    let flooder = add("app", "Flooder", &flood);
+    start(flooder);
+    host.wait(&format!("task-{flooder}"), in_column("needs_you"));
+    said(flooder, "which is the limit");
+
+    for token in [&host.token, &"0".repeat(64)] {
+        let refused = client()
+            .post(format!("{}/agent/team", host.address))
+            .header("authorization", format!("Bearer {token}"))
+            .send_json(json!({}))
+            .unwrap();
+        assert_eq!(refused.status().as_u16(), 401);
+    }
+}
+
+#[test]
+fn messages_reach_any_free_agent_and_wake_finished_ones() {
+    let host = Host::start("9");
+    host.seed();
+    let add = |title: &str, prompt: &str| {
+        let task = json!({ "repo": "app", "agent": "scripted", "title": title, "prompt": prompt });
+        host.post("/api/tasks", task)["id"].as_i64().unwrap()
+    };
+    let start = |id: i64| host.post(&format!("/api/tasks/{id}/start"), json!({}));
+    let waiting = || host.get("/api/board")["posts"].as_array().unwrap().len();
+    let changed = |files: Value| move |card: &Value| card["change"]["report"]["changed"] == files;
+
+    let busy = add("Busy", "WRITE a.txt a");
+    host.post(
+        &format!("/api/tasks/{busy}/message"),
+        json!({ "text": "ASK Hold" }),
+    );
+    let held = host.wait(&format!("task-{busy}"), |card| {
+        card["questions"][0].is_object()
+    });
+    host.post(
+        "/api/posts",
+        json!({ "repo": "app", "text": "WRITE from-ada.txt hi" }),
+    );
+    let data = host.folder.path().join("data");
+    let shell = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_sequin-host"))
+            .env("SEQUIN_DATA", &data)
+            .arg("board")
+            .args(arguments)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(shell(&["WRITE from-shell.txt hi"]).contains("Posted to app"));
+    let listed = shell(&[]);
+    assert!(
+        listed.contains("ada (app): WRITE from-ada.txt hi"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("you (app): WRITE from-shell.txt hi"),
+        "{listed}"
+    );
+    assert_eq!(waiting(), 2);
+    host.post(
+        &format!("/api/tasks/{busy}/answer"),
+        json!({ "question": held["questions"][0]["id"], "option": "yes" }),
+    );
+    let done = host.wait(
+        &format!("task-{busy}"),
+        changed(json!(["a.txt", "from-ada.txt", "from-shell.txt"])),
+    );
+    assert_eq!(done["picked_up"]["text"], "WRITE from-shell.txt hi");
+    assert_eq!(waiting(), 0);
+    host.wait(&format!("task-{busy}"), in_column("review"));
+
+    let sender = add("Sender", "WRITE s.txt s");
+    let text = format!("TOOL send_message {{\"task\": {busy}, \"text\": \"WRITE woken.txt hi\"}}");
+    host.post(
+        &format!("/api/tasks/{sender}/message"),
+        json!({ "text": text }),
+    );
+    host.wait(
+        &format!("task-{busy}"),
+        changed(json!([
+            "a.txt",
+            "from-ada.txt",
+            "from-shell.txt",
+            "woken.txt"
+        ])),
+    );
+    host.wait(&format!("task-{sender}"), in_column("review"));
+    host.wait(&format!("task-{busy}"), in_column("review"));
+
+    let text = format!("TOOL send_message {{\"task\": {busy}, \"text\": \"SAY hello again\"}}");
+    for _ in 0..3 {
+        host.post(
+            &format!("/api/tasks/{sender}/message"),
+            json!({ "text": text }),
+        );
+        host.wait(&format!("task-{sender}"), in_column("review"));
+        host.wait(&format!("task-{busy}"), in_column("review"));
+    }
+    let activity = host.get(&format!("/api/tasks/{sender}"));
+    let told = |text: &str| {
+        activity["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["kind"] == "agent" && event["text"].as_str().unwrap().contains(text)
+            })
+            .count()
+    };
+    assert_eq!(told("starting again"), 3, "{activity:#}");
+    assert_eq!(told("when a person starts it"), 1, "{activity:#}");
+
+    let poster = add(
+        "Poster",
+        "TOOL send_message {\"text\": \"WRITE p.txt p\"}\nWRITE q.txt q",
+    );
+    start(poster);
+    let own = host.wait(&format!("task-{poster}"), in_column("review"));
+    assert_eq!(own["change"]["report"]["changed"], json!(["q.txt"]));
+    let post = host.get("/api/board")["posts"][0].clone();
+    assert_eq!(post["author"], "scripted");
+    let taken = host.post(
+        &format!("/api/posts/{}/start", post["id"]),
+        json!({ "agent": "scripted" }),
+    );
+    host.wait(&format!("task-{}", taken["id"]), changed(json!(["p.txt"])));
+    let again = host.try_post(
+        &format!("/api/posts/{}/start", post["id"]),
+        json!({ "agent": "scripted" }),
+    );
+    assert_eq!(again.0, 409);
+
+    let unwanted = host.post("/api/posts", json!({ "repo": "app", "text": "never mind" }));
+    host.post(&format!("/api/posts/{}/remove", unwanted["id"]), json!({}));
+    assert_eq!(waiting(), 0);
+}
+
+#[test]
 fn trouble_is_reported_and_open_work_is_limited() {
     let host = Host::start("2");
     let work = host.seed();

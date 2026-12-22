@@ -4,6 +4,7 @@ use crate::git::Repo;
 use crate::review::{blockers, needs_approval};
 use crate::runner::{self, Order};
 use crate::store::{Change, DAY, Identity, Owner, Task, now, valid_name};
+use crate::team;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
@@ -34,6 +35,9 @@ pub fn router(app: Shared) -> Router {
         .route("/tasks/{id}/stop", post(stop_task))
         .route("/tasks/{id}/message", post(message_task))
         .route("/tasks/{id}/answer", post(answer_task))
+        .route("/posts", post(add_post))
+        .route("/posts/{id}/start", post(start_post))
+        .route("/posts/{id}/remove", post(remove_post))
         .route("/changes/{id}", get(change_detail))
         .route("/changes/{id}/approve", post(approve_change))
         .route("/changes/{id}/merge", post(merge_change))
@@ -43,6 +47,7 @@ pub fn router(app: Shared) -> Router {
         .layer(middleware::from_fn(require_marker));
     Router::new()
         .nest("/api", api)
+        .nest("/agent", agent_routes())
         .route("/git/{*path}", any(git))
         .route(
             "/",
@@ -77,6 +82,98 @@ pub fn router(app: Shared) -> Router {
             require_local_host,
         ))
         .with_state(app)
+}
+
+fn agent_routes() -> Router<Shared> {
+    Router::new()
+        .route("/team", post(team_overview))
+        .route("/send_message", post(team_send))
+        .route("/read_messages", post(team_read))
+        .route("/pick_up", post(team_pick_up))
+        .route("/hand_over", post(team_hand_over))
+}
+
+fn agent_task(app: &App, headers: &HeaderMap) -> Result<Task> {
+    let identity = match headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    {
+        Some(token) => app.store.identify(token)?,
+        None => None,
+    };
+    match identity {
+        Some(Identity::Task { id }) => app.store.task(id),
+        _ => Err(Error::new(
+            StatusCode::UNAUTHORIZED,
+            "only a running agent can use this",
+        )),
+    }
+}
+
+async fn team_overview(State(app): State<Shared>, headers: HeaderMap) -> Result<Json<Value>> {
+    let task = agent_task(&app, &headers)?;
+    Ok(Json(team::overview(&app, &task)?))
+}
+
+#[derive(Deserialize)]
+struct TeamMessage {
+    task: Option<i64>,
+    text: String,
+}
+
+async fn team_send(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<TeamMessage>,
+) -> Result<Json<Value>> {
+    let task = agent_task(&app, &headers)?;
+    Ok(Json(match body.task {
+        Some(to) => team::send(&app, &task, to, &body.text)?,
+        None => team::post(&app, &task, &body.text)?,
+    }))
+}
+
+async fn team_pick_up(State(app): State<Shared>, headers: HeaderMap) -> Result<Json<Value>> {
+    let task = agent_task(&app, &headers)?;
+    Ok(Json(team::pick_up(&app, &task)?))
+}
+
+#[derive(Deserialize)]
+struct Wait {
+    #[serde(default)]
+    wait_seconds: u64,
+}
+
+async fn team_read(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Wait>,
+) -> Result<Json<Value>> {
+    let task = agent_task(&app, &headers)?;
+    Ok(Json(team::read(&app, &task, body.wait_seconds).await?))
+}
+
+#[derive(Deserialize)]
+struct Handover {
+    agent: String,
+    title: String,
+    instructions: String,
+}
+
+async fn team_hand_over(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Handover>,
+) -> Result<Json<Value>> {
+    let task = agent_task(&app, &headers)?;
+    Ok(Json(team::hand_over(
+        &app,
+        &task,
+        &body.agent,
+        &body.title,
+        &body.instructions,
+    )?))
 }
 
 async fn asset(kind: &'static str, body: &'static str) -> Response {
@@ -190,6 +287,7 @@ fn column(task: Option<&Task>, change: Option<&Change>, asking: bool) -> &'stati
         Some("working") if asking => return "needs_you",
         Some("working") => return "working",
         Some("failed") => return "needs_you",
+        Some("handed_over") => return "closed",
         _ => {}
     }
     match change {
@@ -249,6 +347,9 @@ async fn board(
 ) -> Result<Json<Value>> {
     let changes = app.store.changes()?;
     let tasks = app.store.tasks()?;
+    let messages = app.store.latest_messages()?;
+    let handovers = app.store.handovers()?;
+    let posts = app.store.posts()?;
     let runs = app.runs();
     let mut cards = Vec::new();
     for task in &tasks {
@@ -264,6 +365,9 @@ async fn board(
             "column": column(Some(task), change, !questions.is_empty()),
             "task": task,
             "questions": questions,
+            "message": messages.iter().find(|message| message.from_task == task.id || message.to_task == task.id),
+            "picked_up": posts.iter().find(|post| post.task == Some(task.id)),
+            "handed_over_by": handovers.iter().find(|(id, _, _)| *id == task.id).map(|(_, from, agent)| json!({ "task": from, "agent": agent })),
             "change": change.map(|change| describe(change, &changes)),
         }));
     }
@@ -287,6 +391,7 @@ async fn board(
         "repos": app.store.repos()?,
         "agents": app.store.agents()?.iter().map(|agent| json!({ "id": agent.id, "name": agent.name, "command": agent.command })).collect::<Vec<_>>(),
         "cards": cards,
+        "posts": posts.iter().filter(|post| post.task.is_none()).collect::<Vec<_>>(),
         "open_changes": waiting_reviews(&app)?,
         "review_limit": app.review_limit,
         "sandboxed": app.agent_sandbox.is_some(),
@@ -375,7 +480,63 @@ fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
             "{waiting} changes are waiting for you. Merge or close one before starting more work."
         )));
     }
+    app.store.reset_wakes(id)?;
     runner::start(app, id, message)
+}
+
+#[derive(Deserialize)]
+struct NewPost {
+    repo: String,
+    text: String,
+}
+
+async fn add_post(
+    State(app): State<Shared>,
+    Extension(person): Extension<Person>,
+    Json(body): Json<NewPost>,
+) -> Result<Json<Value>> {
+    let id = app
+        .store
+        .add_post(&body.repo, &person.0, team::text(&body.text)?)?;
+    Ok(Json(json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct ChosenAgent {
+    agent: String,
+}
+
+async fn start_post(
+    State(app): State<Shared>,
+    Path(id): Path<i64>,
+    Json(body): Json<ChosenAgent>,
+) -> Result<Json<Value>> {
+    let gone = || Error::conflict("an agent already picked this up");
+    let post = app
+        .store
+        .posts()?
+        .into_iter()
+        .find(|post| post.id == id && post.task.is_none())
+        .ok_or_else(gone)?;
+    let line = post.text.lines().next().unwrap_or_default();
+    let title: String = line.chars().take(80).collect();
+    let task = app
+        .store
+        .add_task(&post.repo, &body.agent, &title, &post.text)?;
+    if app.store.pick_up(task, Some(id))?.is_none() {
+        app.store.delete_unstarted(task)?;
+        return Err(gone());
+    }
+    start(&app, task, None)?;
+    Ok(Json(json!({ "id": task })))
+}
+
+async fn remove_post(State(app): State<Shared>, Path(id): Path<i64>) -> Result<Json<Value>> {
+    if app.store.remove_post(id)? {
+        Ok(Json(json!({})))
+    } else {
+        Err(Error::conflict("an agent already picked this up"))
+    }
 }
 
 async fn start_task(State(app): State<Shared>, Path(id): Path<i64>) -> Result<Json<Value>> {

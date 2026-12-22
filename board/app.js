@@ -167,9 +167,18 @@ function renderCard(card) {
     { className: "card", data: { key: card.key } },
     make("h3", {}, title),
     make("p", { className: "meta" }, facts.filter(Boolean).join(" · "), elapsed),
+    card.handed_over_by
+      ? make("p", { className: "meta", textContent: `Handed over by ${card.handed_over_by.agent} (task ${card.handed_over_by.task})` })
+      : null,
     task?.step ? make("p", { textContent: task.step }) : null,
     task?.note ? make("p", { className: task.status === "failed" ? "bad" : "muted", textContent: task.note }) : null,
     card.questions.map((asked) => question(task, asked)),
+    card.picked_up
+      ? make("p", { className: "chat" }, make("b", { textContent: `Picked up from ${card.picked_up.author}: ` }), card.picked_up.text.slice(0, 200))
+      : null,
+    card.message
+      ? make("p", { className: "chat" }, make("b", { textContent: `${card.message.from_agent} to ${card.message.to_agent}: ` }), card.message.text)
+      : null,
     open ? gains(change) : null,
     open
       ? change.blockers
@@ -269,6 +278,45 @@ function fillChoices() {
   }
 }
 
+function renderPosts() {
+  const { posts, agents } = state.board;
+  const text = JSON.stringify([posts, agents]);
+  if (state.posts === text) return;
+  state.posts = text;
+  element("posts").hidden = !posts.length;
+  element("posts").replaceChildren(
+    ...posts.map((post) =>
+      make(
+        "div",
+        { className: "post" },
+        make("p", {}, make("b", { textContent: `${post.author} to any agent in ${post.repo}: ` }), post.text),
+        make(
+          "div",
+          { className: "actions" },
+          agents.map((agent) => button(`Start ${agent.name} on this`, () => request(`/api/posts/${post.id}/start`, { agent: agent.name }))),
+          button("Remove", () => request(`/api/posts/${post.id}/remove`, {}), "danger"),
+        ),
+      ),
+    ),
+  );
+}
+
+function fillRecipients() {
+  const select = element("post-to");
+  const choices = [
+    ...state.board.repos.map((repo) => [`repo:${repo}`, `Any agent in ${repo}`]),
+    ...state.board.cards
+      .filter((card) => card.task && !["merged", "closed"].includes(card.column))
+      .map((card) => [`task:${card.task.id}`, `${card.task.agent}: ${card.task.title.slice(0, 50)}`]),
+  ];
+  const text = JSON.stringify(choices);
+  if (select.dataset.choices === text || document.activeElement === select) return;
+  const chosen = select.value;
+  select.dataset.choices = text;
+  select.replaceChildren(...choices.map(([value, label]) => make("option", { value, textContent: label })));
+  if (choices.some(([value]) => value === chosen)) select.value = chosen;
+}
+
 function patchLines(patch) {
   return patch.split("\n").map((line) => {
     const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : line.startsWith("@@") || line.startsWith("diff ") ? "place" : "";
@@ -324,7 +372,9 @@ function messageForm(task) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      await request(`/api/tasks/${task.id}/message`, { text: input.value });
+      const shared = input.value.match(/^\/board\s+([^]+)/);
+      if (shared) await request("/api/posts", { repo: task.repo, text: shared[1] });
+      else await request(`/api/tasks/${task.id}/message`, { text: input.value });
       input.value = "";
       showDetailError("");
       await refresh();
@@ -336,7 +386,7 @@ function messageForm(task) {
 }
 
 function logLines(events) {
-  const names = { agent: "Agent", you: "You", tool: "Step", question: "Asked", status: "Status" };
+  const names = { agent: "Agent", you: "You", tool: "Step", question: "Asked", status: "Status", sent: "Sent", received: "Received", handover: "Handed over", picked_up: "Picked up" };
   return events.map((event) => make("p", {}, make("b", { textContent: `${names[event.kind] ?? event.kind} ` }), event.text));
 }
 
@@ -396,6 +446,8 @@ async function refresh() {
   tick();
   summarise();
   fillChoices();
+  renderPosts();
+  fillRecipients();
   if (element("detail").open) await renderDetail().catch((error) => showDetailError(error.message));
 }
 
@@ -427,6 +479,32 @@ element("login-form").addEventListener("submit", async (event) => {
   } catch (problem) {
     error.textContent = problem.message;
   }
+});
+
+element("post-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = form.elements.text;
+  const [kind, target] = form.elements.to.value.split(":");
+  const shared = input.value.match(/^\/board\s+([^]+)/);
+  const text = shared ? shared[1] : input.value;
+  const own = state.board.cards.find((card) => String(card.task?.id) === target);
+  try {
+    if (kind === "repo" || shared) await request("/api/posts", { repo: kind === "repo" ? target : own.task.repo, text });
+    else await request(`/api/tasks/${target}/message`, { text });
+    input.value = "";
+    banner("");
+    await refresh();
+  } catch (error) {
+    banner(error.message);
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const typing = event.target.closest("input, textarea, select, dialog");
+  if (event.key !== "/" || typing || event.metaKey || event.ctrlKey || element("workspace").hidden) return;
+  event.preventDefault();
+  element("post-text").focus();
 });
 
 element("sign-out").addEventListener("click", async () => {

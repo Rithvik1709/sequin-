@@ -7,4 +7,6 @@ pub mod review;
 pub mod runner;
 pub mod sandbox;
 pub mod store;
+pub mod team;
+pub mod tools;
 pub mod web;
