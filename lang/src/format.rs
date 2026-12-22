@@ -42,10 +42,13 @@ fn declaration(kind: &ItemKind) -> String {
         ),
         ItemKind::Enum(declared) => members(
             &format!("enum {}", declared.name),
-            declared.variants.iter().map(|(name, payload)| match payload {
-                Some(payload) => format!("{name}({})", type_expr(payload)),
-                None => name.clone(),
-            }),
+            declared
+                .variants
+                .iter()
+                .map(|(name, payload)| match payload {
+                    Some(payload) => format!("{name}({})", type_expr(payload)),
+                    None => name.clone(),
+                }),
         ),
         ItemKind::Test(test) => format!("test {} {}", quoted(&test.name), block(&test.body, 0)),
         ItemKind::Function(function) => {
@@ -67,7 +70,9 @@ fn declaration(kind: &ItemKind) -> String {
 }
 
 fn members(head: &str, members: impl Iterator<Item = String>) -> String {
-    let lines: String = members.map(|member| format!("{INDENT}{member}\n")).collect();
+    let lines: String = members
+        .map(|member| format!("{INDENT}{member}\n"))
+        .collect();
     if lines.is_empty() {
         format!("{head} {{}}")
     } else {
@@ -100,7 +105,12 @@ fn type_expr(ty: &TypeExpr) -> String {
         TypeExprKind::Named(name, arguments) if arguments.is_empty() => name.clone(),
         TypeExprKind::Named(name, arguments) => format!("{name}<{}>", join(arguments)),
         TypeExprKind::Function(params, result, used) => {
-            format!("fn({}) -> {}{}", join(params), type_expr(result), uses(used))
+            format!(
+                "fn({}) -> {}{}",
+                join(params),
+                type_expr(result),
+                uses(used)
+            )
         }
     }
 }
@@ -146,7 +156,11 @@ fn statement_text(kind: &StatementKind, level: usize) -> String {
             format!("while {} {}", expr(condition, level), block(body, level))
         }
         StatementKind::For { name, items, body } => {
-            format!("for {name} in {} {}", expr(items, level), block(body, level))
+            format!(
+                "for {name} in {} {}",
+                expr(items, level),
+                block(body, level)
+            )
         }
         StatementKind::Return(None) => "return".to_owned(),
         StatementKind::Return(Some(value)) => format!("return {}", expr(value, level)),

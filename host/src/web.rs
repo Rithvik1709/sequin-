@@ -44,11 +44,38 @@ pub fn router(app: Shared) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/git/{*path}", any(git))
-        .route("/", get(|| asset("text/html; charset=utf-8", include_str!("../../board/index.html"))))
-        .route("/app.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../../board/app.js"))))
-        .route("/style.css", get(|| asset("text/css; charset=utf-8", include_str!("../../board/style.css"))))
+        .route(
+            "/",
+            get(|| {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("../../board/index.html"),
+                )
+            }),
+        )
+        .route(
+            "/app.js",
+            get(|| {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../board/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/style.css",
+            get(|| {
+                asset(
+                    "text/css; charset=utf-8",
+                    include_str!("../../board/style.css"),
+                )
+            }),
+        )
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
-        .layer(middleware::from_fn_with_state(app.clone(), require_local_host))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            require_local_host,
+        ))
         .with_state(app)
 }
 
@@ -78,7 +105,11 @@ async fn require_local_host(State(app): State<Shared>, request: Request, next: N
     if local {
         next.run(request).await
     } else {
-        Error::new(StatusCode::FORBIDDEN, "open this page as 127.0.0.1 or localhost").into_response()
+        Error::new(
+            StatusCode::FORBIDDEN,
+            "open this page as 127.0.0.1 or localhost",
+        )
+        .into_response()
     }
 }
 
@@ -132,7 +163,10 @@ fn cookie(value: &str, age: i64) -> Result<HeaderValue> {
 
 async fn login(State(app): State<Shared>, Json(body): Json<Login>) -> Result<Response> {
     let Some(Identity::Person(name)) = app.store.identify(body.token.trim())? else {
-        return Err(Error::new(StatusCode::UNAUTHORIZED, "that access token is not valid"));
+        return Err(Error::new(
+            StatusCode::UNAUTHORIZED,
+            "that access token is not valid",
+        ));
     };
     let person = app.store.person(&name)?;
     let token = app.store.issue_token(Owner::Session(person), 30 * DAY)?;
@@ -203,10 +237,16 @@ fn describe(change: &Change, all: &[Change]) -> Value {
 
 fn waiting_reviews(app: &App) -> Result<usize> {
     let changes = app.store.changes()?;
-    Ok(changes.iter().filter(|change| change.status == "open").count())
+    Ok(changes
+        .iter()
+        .filter(|change| change.status == "open")
+        .count())
 }
 
-async fn board(State(app): State<Shared>, Extension(person): Extension<Person>) -> Result<Json<Value>> {
+async fn board(
+    State(app): State<Shared>,
+    Extension(person): Extension<Person>,
+) -> Result<Json<Value>> {
     let changes = app.store.changes()?;
     let tasks = app.store.tasks()?;
     let runs = app.runs();
@@ -262,7 +302,9 @@ async fn add_repo(State(app): State<Shared>, Json(body): Json<NewRepo>) -> Resul
     let name = valid_name(&body.name)?;
     let path = app.data.join("repos").join(format!("{name}.git"));
     if path.exists() {
-        return Err(Error::conflict(format!("a repository called `{name}` already exists")));
+        return Err(Error::conflict(format!(
+            "a repository called `{name}` already exists"
+        )));
     }
     Repo::create(path)?;
     app.store.add_repo(name)?;
@@ -277,7 +319,11 @@ struct NewAgent {
 
 async fn add_agent(State(app): State<Shared>, Json(body): Json<NewAgent>) -> Result<Json<Value>> {
     let name = valid_name(&body.name)?;
-    if body.command.first().is_none_or(|program| program.is_empty()) {
+    if body
+        .command
+        .first()
+        .is_none_or(|program| program.is_empty())
+    {
         return Err(Error::invalid("give the command that starts this agent"));
     }
     app.store.add_agent(name, &body.command)?;
@@ -295,7 +341,9 @@ struct NewTask {
 async fn add_task(State(app): State<Shared>, Json(body): Json<NewTask>) -> Result<Json<Value>> {
     let title = body.title.trim();
     if title.is_empty() || title.chars().count() > 200 || title.contains('\n') {
-        return Err(Error::invalid("give the task a one-line title of up to 200 characters"));
+        return Err(Error::invalid(
+            "give the task a one-line title of up to 200 characters",
+        ));
     }
     let id = app
         .store
@@ -317,7 +365,9 @@ fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
         .iter()
         .find(|change| change.repo == task.repo && change.branch == task.branch());
     if own.is_some_and(|change| change.status == "merged") {
-        return Err(Error::conflict("this task is already merged; create a new one"));
+        return Err(Error::conflict(
+            "this task is already merged; create a new one",
+        ));
     }
     let waiting = waiting_reviews(app)?;
     if own.is_none() && waiting >= app.review_limit {
@@ -383,7 +433,10 @@ async fn answer_task(
     let offered = app.runs().get(&id).is_some_and(|run| {
         run.questions.iter().any(|question| {
             question.id == body.question
-                && question.options.iter().any(|choice| choice.id == body.option)
+                && question
+                    .options
+                    .iter()
+                    .any(|choice| choice.id == body.option)
         })
     });
     if !offered {
@@ -460,7 +513,11 @@ fn git_identity(app: &App, headers: &HeaderMap) -> Result<Option<Identity>> {
         .and_then(|value| value.strip_prefix("Basic "))
         .and_then(|value| BASE64_STANDARD.decode(value).ok())
         .and_then(|value| String::from_utf8(value).ok())
-        .and_then(|value| value.split_once(':').map(|(_, password)| password.to_owned()));
+        .and_then(|value| {
+            value
+                .split_once(':')
+                .map(|(_, password)| password.to_owned())
+        });
     match password {
         Some(password) => app.store.identify(&password),
         None => Ok(None),
@@ -486,7 +543,10 @@ async fn git(
     let (folder, service) = path
         .split_once('/')
         .filter(|(_, service)| {
-            matches!(*service, "info/refs" | "git-upload-pack" | "git-receive-pack")
+            matches!(
+                *service,
+                "info/refs" | "git-upload-pack" | "git-receive-pack"
+            )
         })
         .ok_or_else(|| Error::missing("not found"))?;
     let name = folder.strip_suffix(".git").unwrap_or(folder);
@@ -496,13 +556,18 @@ async fn git(
         Identity::Task { id } => {
             let task = app.store.task(id)?;
             if task.repo != name {
-                return Err(Error::missing(format!("there is no repository called `{name}`")));
+                return Err(Error::missing(format!(
+                    "there is no repository called `{name}`"
+                )));
             }
             let branch = format!("refs/heads/{}", task.branch());
             (task.agent, branch)
         }
     };
-    let response = backend(&app, &repo, service, &user, &prefix, &method, &uri, &headers, body).await?;
+    let response = backend(
+        &app, &repo, service, &user, &prefix, &method, &uri, &headers, body,
+    )
+    .await?;
     if service == "git-receive-pack" {
         sync_later(&app, name);
     }
@@ -529,7 +594,10 @@ async fn backend(
             .to_owned()
     };
     let settings = [
-        ("core.hooksPath", app.data.join("hooks").to_string_lossy().into_owned()),
+        (
+            "core.hooksPath",
+            app.data.join("hooks").to_string_lossy().into_owned(),
+        ),
         ("receive.fsckObjects", "true".to_owned()),
         ("receive.maxInputSize", MAX_UPLOAD.to_string()),
         ("safe.directory", "*".to_owned()),

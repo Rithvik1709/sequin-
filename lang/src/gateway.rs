@@ -60,12 +60,7 @@ impl Gateway {
         })
     }
 
-    pub fn write_file(
-        &mut self,
-        declared: &Capabilities,
-        path: &str,
-        text: &str,
-    ) -> Outcome<()> {
+    pub fn write_file(&mut self, declared: &Capabilities, path: &str, text: &str) -> Outcome<()> {
         self.file(declared, "fs.write", path, |path| fs::write(path, text))
     }
 
@@ -98,8 +93,7 @@ impl Gateway {
         self.permit(declared, action, path, |held| {
             held.action == action
                 && held.scope.as_deref().is_some_and(|scope| {
-                    resolve(Path::new(scope), true)
-                        .is_ok_and(|scope| resolved.starts_with(scope))
+                    resolve(Path::new(scope), true).is_ok_and(|scope| resolved.starts_with(scope))
                 })
         })?;
         self.record(action, path, || {
@@ -113,12 +107,7 @@ impl Gateway {
         })
     }
 
-    pub fn post(
-        &mut self,
-        declared: &Capabilities,
-        address: &str,
-        body: &str,
-    ) -> Outcome<String> {
+    pub fn post(&mut self, declared: &Capabilities, address: &str, body: &str) -> Outcome<String> {
         self.web(declared, "http.post", address, |agent| {
             agent
                 .post(address)
@@ -239,7 +228,9 @@ impl Gateway {
     ) -> Outcome<T> {
         self.sequence += 1;
         let call = self.sequence;
-        self.write(&json!({ "event": "intent", "call": call, "action": action, "target": target }))?;
+        self.write(
+            &json!({ "event": "intent", "call": call, "action": action, "target": target }),
+        )?;
         let outcome = perform();
         self.write(&json!({ "event": "result", "call": call, "ok": outcome.is_ok() }))?;
         Ok(outcome)

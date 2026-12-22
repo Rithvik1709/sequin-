@@ -121,10 +121,7 @@ impl Lexer {
             }
             let kind = match c {
                 '\n' => {
-                    let breaks = self
-                        .take_while(char::is_whitespace)
-                        .matches('\n')
-                        .count();
+                    let breaks = self.take_while(char::is_whitespace).matches('\n').count();
                     if matches!(open.last(), Some('(' | '[')) {
                         continue;
                     }
@@ -222,8 +219,10 @@ impl Lexer {
     fn template(&mut self, start: Span) -> Result<Vec<TemplatePiece>, Diagnostic> {
         self.nesting += 1;
         if self.nesting > MAX_TEMPLATE_NESTING {
-            return Err(Diagnostic::new("S003", start, "templates are nested too deeply")
-                .fix("store the inner text in a `let` first"));
+            return Err(
+                Diagnostic::new("S003", start, "templates are nested too deeply")
+                    .fix("store the inner text in a `let` first"),
+            );
         }
         let mut pieces = Vec::new();
         let mut text = String::new();
@@ -242,8 +241,10 @@ impl Lexer {
                     self.advance();
                 }
                 (Some('}'), _) => {
-                    return Err(Diagnostic::new("S001", self.span(), "unmatched `}` in template")
-                        .fix("write `}}` for a literal brace"));
+                    return Err(
+                        Diagnostic::new("S001", self.span(), "unmatched `}` in template")
+                            .fix("write `}}` for a literal brace"),
+                    );
                 }
                 (Some('{'), _) => {
                     self.advance();

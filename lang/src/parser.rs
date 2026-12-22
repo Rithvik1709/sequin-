@@ -10,8 +10,10 @@ type Parsed<T> = Result<T, Diagnostic>;
 
 pub fn parse(source: &str) -> Parsed<Program> {
     if source.len() > crate::MAX_SOURCE_BYTES {
-        return Err(Diagnostic::new("S100", Span::default(), "this file is too large")
-            .fix("split it into files under 512 KB"));
+        return Err(
+            Diagnostic::new("S100", Span::default(), "this file is too large")
+                .fix("split it into files under 512 KB"),
+        );
     }
     Parser::new(lex(source)?).program()
 }
@@ -296,9 +298,8 @@ impl Parser {
             } else {
                 None
             };
-            let capability = Capability::new(&action, scope.as_deref()).map_err(|message| {
-                Diagnostic::new("P100", span, message).options(ACTIONS)
-            })?;
+            let capability = Capability::new(&action, scope.as_deref())
+                .map_err(|message| Diagnostic::new("P100", span, message).options(ACTIONS))?;
             uses.insert(capability);
             if !self.eat_symbol(",") {
                 return Ok(uses);
@@ -344,7 +345,11 @@ impl Parser {
             let span = self.span();
             let name = self.name("a name")?;
             if members.iter().any(|(existing, _)| *existing == name) {
-                return Err(Diagnostic::new("S102", span, format!("`{name}` appears twice")));
+                return Err(Diagnostic::new(
+                    "S102",
+                    span,
+                    format!("`{name}` appears twice"),
+                ));
             }
             let value = tail(self)?;
             members.push((name, value));
@@ -855,7 +860,9 @@ fn foreign_word(word: &str) -> Option<&'static str> {
         "or" => "write `||`",
         "not" => "write `!`",
         "class" | "struct" | "type" | "interface" => "declare data with `record` or `enum`",
-        "import" | "from" | "use" => "everything built in is already available; a program is one file",
+        "import" | "from" | "use" => {
+            "everything built in is already available; a program is one file"
+        }
         "try" | "throw" | "raise" | "except" => "return a Result and pass errors up with `?`",
         "async" | "await" => "calls already wait for their result",
         "null" | "nil" => "use `None` with an Option type",

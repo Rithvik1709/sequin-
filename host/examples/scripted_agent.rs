@@ -100,7 +100,10 @@ fn main() {
                 }
             }),
             Some("session/set_mode") => {
-                mode = message["params"]["modeId"].as_str().unwrap_or_default().to_owned();
+                mode = message["params"]["modeId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 json!({})
             }
             Some("session/prompt") if mode != "default" => {

@@ -112,7 +112,9 @@ pub fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
             Err(error) => ("failed", error.message),
         };
         let _ = app.store.revoke_task_tokens(id);
-        let _ = app.store.add_event(id, "status", &format!("{status} {note}"));
+        let _ = app
+            .store
+            .add_event(id, "status", &format!("{status} {note}"));
         if let Err(error) = app.store.end_task(id, status, &note) {
             eprintln!("could not record the end of task {id}: {}", error.message);
         }
@@ -145,11 +147,17 @@ async fn work(
     let outcome = session.converse(first_prompt(&workspace, message)).await;
     session.close().await;
     if matches!(outcome?, End::Stopped) {
-        return Ok(("stopped", "You stopped this agent. Its work so far is kept.".to_owned()));
+        return Ok((
+            "stopped",
+            "You stopped this agent. Its work so far is kept.".to_owned(),
+        ));
     }
     app.store.set_step(task.id, "Pushing the change")?;
     if workspace.script(FINISH).await? == NOTHING_TO_PUSH {
-        return Ok(("failed", "The agent finished without changing any files.".to_owned()));
+        return Ok((
+            "failed",
+            "The agent finished without changing any files.".to_owned(),
+        ));
     }
     app.store.set_step(task.id, "Checking the change")?;
     sync(app, &task.repo).await?;
@@ -256,7 +264,9 @@ impl<'a> Session<'a> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| Error::internal(format!("could not start `{}`: {error}", command.join(" "))))?;
+            .map_err(|error| {
+                Error::internal(format!("could not start `{}`: {error}", command.join(" ")))
+            })?;
         let (Some(input), Some(output), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -528,7 +538,12 @@ impl<'a> Session<'a> {
             .collect();
         let question = Question {
             id: id.to_string(),
-            title: shorten(call["title"].as_str().unwrap_or("The agent needs permission"), 400),
+            title: shorten(
+                call["title"]
+                    .as_str()
+                    .unwrap_or("The agent needs permission"),
+                400,
+            ),
             detail: shorten(&detail, 8000),
             options,
         };
@@ -560,7 +575,10 @@ impl<'a> Session<'a> {
                 };
                 let (_, id) = self.waiting.remove(index);
                 let asked = self.app.runs().get_mut(&self.task).and_then(|run| {
-                    let index = run.questions.iter().position(|asked| asked.id == question)?;
+                    let index = run
+                        .questions
+                        .iter()
+                        .position(|asked| asked.id == question)?;
                     Some(run.questions.remove(index))
                 });
                 let name = asked
@@ -601,7 +619,9 @@ impl<'a> Session<'a> {
             .and_then(|id| i32::try_from(id).ok())
             .map(Pid::from_raw);
         drop(self.input);
-        let finished = timeout(Duration::from_secs(2), self.child.wait()).await.is_ok();
+        let finished = timeout(Duration::from_secs(2), self.child.wait())
+            .await
+            .is_ok();
         if let Some(group) = group {
             let _ = killpg(group, Signal::SIGTERM);
             if !finished {

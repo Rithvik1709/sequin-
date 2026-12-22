@@ -156,7 +156,10 @@ impl Host {
         fs::write(work.join("job.sqn"), "fn main() {\n    print(\"hi\")\n}\n").unwrap();
         succeed(&work, &["add", "."]);
         succeed(&work, &["commit", "--quiet", "-m", "start"]);
-        succeed(&work, &["remote", "add", "origin", &self.remote(&self.token)]);
+        succeed(
+            &work,
+            &["remote", "add", "origin", &self.remote(&self.token)],
+        );
         succeed(&work, &["push", "--quiet", "origin", "main"]);
         work
     }
@@ -208,14 +211,22 @@ fn an_agent_change_with_new_access_waits_for_a_person() {
     let asking = host.wait(&risky_key, |card| card["questions"][0].is_object());
     assert_eq!(asking["column"], "needs_you");
     let question = &asking["questions"][0];
-    assert!(question["detail"].as_str().unwrap().contains("Run a command"));
+    assert!(
+        question["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Run a command")
+    );
     let answer = |option: &str| json!({ "question": question["id"], "option": option });
     let path = format!("/api/tasks/{risky}/answer");
     assert_eq!(host.try_post(&path, answer("always")).0, 409);
     host.post(&path, answer("yes"));
 
     let ready = host.wait(&quiet_key, in_column("review"));
-    assert_eq!(ready["change"]["report"]["tests"]["state"], "passed", "{ready:#}");
+    assert_eq!(
+        ready["change"]["report"]["tests"]["state"], "passed",
+        "{ready:#}"
+    );
     assert_eq!(ready["task"]["cost"], 0.02);
 
     let blocked = host.wait(&risky_key, |card| card["change"].is_object());
@@ -227,7 +238,10 @@ fn an_agent_change_with_new_access_waits_for_a_person() {
     let head = json!({ "head": change["head"] });
     assert_eq!(host.try_post(&merge, head.clone()).0, 409);
     let approve = format!("/api/changes/{}/approve", change["id"]);
-    assert_eq!(host.try_post(&approve, json!({ "fingerprint": "old" })).0, 409);
+    assert_eq!(
+        host.try_post(&approve, json!({ "fingerprint": "old" })).0,
+        409
+    );
 
     let first = &ready["change"];
     host.post(
@@ -264,7 +278,10 @@ fn an_agent_change_with_new_access_waits_for_a_person() {
     host.wait(&risky_key, in_column("merged"));
     succeed(&work, &["fetch", "--quiet"]);
     let files = git(&work, &["ls-tree", "--name-only", "origin/main"]);
-    assert_eq!(String::from_utf8_lossy(&files.stdout), "job.sqn\nquiet.sqn\n");
+    assert_eq!(
+        String::from_utf8_lossy(&files.stdout),
+        "job.sqn\nquiet.sqn\n"
+    );
 }
 
 #[test]
@@ -290,7 +307,10 @@ fn agents_stay_on_their_branch_and_out_of_private_files() {
     let remote = host.remote(&token);
     let elsewhere = git(&work, &["push", &remote, "HEAD:refs/heads/other"]);
     assert!(!elsewhere.status.success());
-    let sideways = git(&work, &["push", &remote, "HEAD:refs/heads/agents/scripted/task-99"]);
+    let sideways = git(
+        &work,
+        &["push", &remote, "HEAD:refs/heads/agents/scripted/task-99"],
+    );
     assert!(!sideways.status.success());
     let login = client()
         .post(format!("{}/api/login", host.address))
@@ -307,7 +327,11 @@ fn agents_stay_on_their_branch_and_out_of_private_files() {
     fs::write(work.join("job.sqn"), "fn main() {}\n").unwrap();
     succeed(&work, &["commit", "--quiet", "-am", "direct"]);
     assert!(!git(&work, &["push", "origin", "main"]).status.success());
-    assert!(!git(&work, &["push", "--force", "origin", ":main"]).status.success());
+    assert!(
+        !git(&work, &["push", "--force", "origin", ":main"])
+            .status
+            .success()
+    );
 
     host.post(
         &format!("/api/tasks/{id}/message"),
@@ -319,7 +343,10 @@ fn agents_stay_on_their_branch_and_out_of_private_files() {
         json!({ "question": asked["questions"][0]["id"], "option": "yes" }),
     );
     let done = host.wait(&key, in_column("review"));
-    assert_eq!(done["change"]["report"]["not_checked"], json!(["a.txt", "b.txt"]));
+    assert_eq!(
+        done["change"]["report"]["not_checked"],
+        json!(["a.txt", "b.txt"])
+    );
 }
 
 #[test]
@@ -328,13 +355,26 @@ fn trouble_is_reported_and_open_work_is_limited() {
     let work = host.seed();
     let crash = host.task("CRASH out of luck");
     let crashed = host.wait(&format!("task-{crash}"), in_column("needs_you"));
-    assert!(crashed["task"]["note"].as_str().unwrap().contains("out of luck"));
+    assert!(
+        crashed["task"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("out of luck")
+    );
     let idle = host.task("SAY nothing to do");
     let idle = host.wait(&format!("task-{idle}"), in_column("needs_you"));
-    assert!(idle["task"]["note"].as_str().unwrap().contains("without changing"));
+    assert!(
+        idle["task"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("without changing")
+    );
 
     for (branch, text) in [
-        ("failing", "fn main() {\n    print(1)\n}\n\ntest \"no\" {\n    expect 1 == 2\n}\n"),
+        (
+            "failing",
+            "fn main() {\n    print(1)\n}\n\ntest \"no\" {\n    expect 1 == 2\n}\n",
+        ),
         ("broken", "fn main() {\n    print(missing)\n}\n"),
     ] {
         succeed(&work, &["checkout", "--quiet", "-b", branch, "main"]);

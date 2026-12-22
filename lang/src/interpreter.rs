@@ -108,8 +108,12 @@ impl<'a> Interpreter<'a> {
         let Some((main, _)) = self.functions.get("main").cloned() else {
             return Err(Box::new(Fault {
                 kind: FaultKind::Program,
-                detail: Diagnostic::new("R100", Span::default(), "this file has no `main` function")
-                    .fix("add `fn main() { ... }`"),
+                detail: Diagnostic::new(
+                    "R100",
+                    Span::default(),
+                    "this file has no `main` function",
+                )
+                .fix("add `fn main() { ... }`"),
             }));
         };
         let missing: Capabilities = main
@@ -124,7 +128,10 @@ impl<'a> Interpreter<'a> {
                 detail: Diagnostic::new(
                     "P200",
                     Span::default(),
-                    format!("nothing was run: `main` asks for {} which this run does not allow", list(&missing)),
+                    format!(
+                        "nothing was run: `main` asks for {} which this run does not allow",
+                        list(&missing)
+                    ),
                 )
                 .fix("review the request, then pass each permission you accept with --allow"),
             }));
@@ -132,7 +139,9 @@ impl<'a> Interpreter<'a> {
         let arguments = if main.params.is_empty() {
             Vec::new()
         } else {
-            vec![Value::list(arguments.into_iter().map(Value::text).collect())]
+            vec![Value::list(
+                arguments.into_iter().map(Value::text).collect(),
+            )]
         };
         let result = self
             .call_named("main", arguments, Span::default())
@@ -210,8 +219,12 @@ impl<'a> Interpreter<'a> {
         if self.depth >= MAX_CALL_DEPTH {
             return Err(fault(
                 FaultKind::Budget,
-                Diagnostic::new("B103", span, format!("calls are nested more than {MAX_CALL_DEPTH} deep"))
-                    .fix("check that the recursion ends, or use a loop"),
+                Diagnostic::new(
+                    "B103",
+                    span,
+                    format!("calls are nested more than {MAX_CALL_DEPTH} deep"),
+                )
+                .fix("check that the recursion ends, or use a loop"),
             ));
         }
         self.depth += 1;
@@ -273,7 +286,12 @@ impl<'a> Interpreter<'a> {
             }
             StatementKind::Assign { name, value } => {
                 let value = self.eval(value, frame)?;
-                match frame.values.iter_mut().rev().find(|(found, _)| found == name) {
+                match frame
+                    .values
+                    .iter_mut()
+                    .rev()
+                    .find(|(found, _)| found == name)
+                {
                     Some((_, slot)) => *slot = value,
                     None => return Err(internal(statement.span)),
                 }
@@ -326,7 +344,10 @@ impl<'a> Interpreter<'a> {
         {
             let left = self.eval(left, frame)?;
             let right = self.eval(right, frame)?;
-            if matches!(self.operate(*op, &left, &right, value.span)?, Value::Bool(true)) {
+            if matches!(
+                self.operate(*op, &left, &right, value.span)?,
+                Value::Bool(true)
+            ) {
                 return Ok(());
             }
             return Err(problem(
@@ -423,7 +444,11 @@ impl<'a> Interpreter<'a> {
             ExprKind::If(condition, then, otherwise) => {
                 if self.truth(condition, frame)? {
                     let value = self.block(then, frame)?;
-                    if otherwise.is_some() { value } else { Value::Unit }
+                    if otherwise.is_some() {
+                        value
+                    } else {
+                        Value::Unit
+                    }
                 } else {
                     match otherwise {
                         Some(otherwise) => self.eval(otherwise, frame)?,
@@ -488,9 +513,10 @@ impl<'a> Interpreter<'a> {
             BinaryOp::LessEqual => {
                 Value::Bool(matches!(ordering, Some(Ordering::Less | Ordering::Equal)))
             }
-            BinaryOp::GreaterEqual => {
-                Value::Bool(matches!(ordering, Some(Ordering::Greater | Ordering::Equal)))
-            }
+            BinaryOp::GreaterEqual => Value::Bool(matches!(
+                ordering,
+                Some(Ordering::Greater | Ordering::Equal)
+            )),
             _ => match (left, right) {
                 (Value::Int(a), Value::Int(b)) => {
                     if *b == 0 && matches!(op, BinaryOp::Divide | BinaryOp::Remainder) {
@@ -629,9 +655,12 @@ impl<'a> Interpreter<'a> {
             ("http", "post", [Value::Text(address), Value::Text(body)]) => {
                 texts(gateway.post(uses, address, body).map_err(refuse)?)
             }
-            ("env", "read", [Value::Text(name)]) => {
-                Value::option(gateway.variable(uses, name).map_err(refuse)?.map(Value::text))
-            }
+            ("env", "read", [Value::Text(name)]) => Value::option(
+                gateway
+                    .variable(uses, name)
+                    .map_err(refuse)?
+                    .map(Value::text),
+            ),
             ("clock", "now", []) => Value::Int(gateway.now(uses).map_err(refuse)?),
             ("random", "int", [Value::Int(low), Value::Int(high)]) => Value::Int(
                 gateway
@@ -827,8 +856,7 @@ impl<'a> Interpreter<'a> {
         span: Span,
     ) -> Step<Value> {
         self.charge(text.len() as u64 / 64, span)?;
-        let pieces =
-            |parts: Vec<&str>| parts.into_iter().map(Value::text).collect::<Vec<Value>>();
+        let pieces = |parts: Vec<&str>| parts.into_iter().map(Value::text).collect::<Vec<Value>>();
         match (name, arguments) {
             ("len", []) => Ok(Value::Int(text.chars().count() as i64)),
             ("split", [Value::Text(separator)]) => {
@@ -959,14 +987,20 @@ fn overflow(span: Span) -> Flow {
 }
 
 fn internal(span: Span) -> Flow {
-    problem("R999", span, "the interpreter reached a state the checker should have ruled out")
+    problem(
+        "R999",
+        span,
+        "the interpreter reached a state the checker should have ruled out",
+    )
 }
 
 fn refused(refusal: Refusal, span: Span) -> Flow {
     let detail = match refusal {
-        Refusal::Denied { wanted, by } => {
-            Diagnostic::new("P201", span, format!("blocked `{wanted}`: it is not in {by}"))
-        }
+        Refusal::Denied { wanted, by } => Diagnostic::new(
+            "P201",
+            span,
+            format!("blocked `{wanted}`: it is not in {by}"),
+        ),
         Refusal::Unrecorded(error) => Diagnostic::new(
             "P202",
             span,

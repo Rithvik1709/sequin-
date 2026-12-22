@@ -50,7 +50,10 @@ pub fn blockers(change: &Change) -> Vec<String> {
     let report = &change.report;
     let mut blockers = Vec::new();
     if !report.conflicts.is_empty() {
-        blockers.push(format!("conflicts with main in {}", report.conflicts.join(", ")));
+        blockers.push(format!(
+            "conflicts with main in {}",
+            report.conflicts.join(", ")
+        ));
     }
     for file in report.files.iter().filter(|file| !file.problems.is_empty()) {
         blockers.push(format!("{} has errors", file.path));
@@ -119,20 +122,29 @@ pub async fn run_tests(repo: &Repo, tree: &str, report: &Report) -> Result<Tests
         return Ok(Tests::default());
     }
     let Some(sandbox) = sandbox::find() else {
-        return Ok(skipped("this computer has no supported sandbox, so pushed code was not run"));
+        return Ok(skipped(
+            "this computer has no supported sandbox, so pushed code was not run",
+        ));
     };
     let Some(program) = sandbox::sequin_program() else {
-        return Ok(skipped("the `sequin` program was not found next to the host; build the whole workspace"));
+        return Ok(skipped(
+            "the `sequin` program was not found next to the host; build the whole workspace",
+        ));
     };
-    let folder = std::env::temp_dir()
-        .canonicalize()?
-        .join(format!("sequin-tests-{}-{}", std::process::id(), &digest(tree)[..16]));
+    let folder = std::env::temp_dir().canonicalize()?.join(format!(
+        "sequin-tests-{}-{}",
+        std::process::id(),
+        &digest(tree)[..16]
+    ));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir(&folder)?;
     let outcome = async {
         for path in &programs {
             let relative = Path::new(path);
-            if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+            if !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+            {
                 return Err(Error::invalid(format!("`{path}` is not a safe file name")));
             }
             let target = folder.join(relative);
@@ -163,7 +175,10 @@ pub async fn run_tests(repo: &Repo, tree: &str, report: &Report) -> Result<Tests
     };
     let Ok(results) = serde_json::from_slice::<Vec<FileResult>>(&output.stdout) else {
         let detail = String::from_utf8_lossy(&output.stderr);
-        return Ok(skipped(&format!("the test run did not finish: {}", detail.trim())));
+        return Ok(skipped(&format!(
+            "the test run did not finish: {}",
+            detail.trim()
+        )));
     };
     Ok(summarise(results))
 }
@@ -194,7 +209,9 @@ fn summarise(results: Vec<FileResult>) -> Tests {
                 tests.passed += 1;
             } else {
                 let problem = test.problem.unwrap_or_default();
-                tests.failures.push(format!("{file}: {}: {problem}", test.name));
+                tests
+                    .failures
+                    .push(format!("{file}: {}: {problem}", test.name));
             }
         }
     }

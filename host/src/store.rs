@@ -168,7 +168,8 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
     })
 }
 
-const CHANGE_COLUMNS: &str = "SELECT changes.id, repos.name, branch, head, status, report, approved, approved_by, merged_by
+const CHANGE_COLUMNS: &str =
+    "SELECT changes.id, repos.name, branch, head, status, report, approved, approved_by, merged_by
     FROM changes JOIN repos ON repos.id = repo_id";
 
 fn change(row: &Row) -> rusqlite::Result<Change> {
@@ -210,9 +211,11 @@ impl Store {
     pub fn person(&self, name: &str) -> Result<i64> {
         let db = self.lock();
         db.execute("INSERT OR IGNORE INTO people (name) VALUES (?1)", [name])?;
-        Ok(db.query_row("SELECT id FROM people WHERE name = ?1", [name], |row| {
-            row.get(0)
-        })?)
+        Ok(
+            db.query_row("SELECT id FROM people WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     pub fn issue_token(&self, owner: Owner, lifetime: i64) -> Result<String> {
@@ -255,7 +258,12 @@ impl Store {
                 "SELECT people.name, task_id FROM tokens LEFT JOIN people ON people.id = person_id
                  WHERE hash = ?1 AND expires_at >= ?2",
                 params![digest(token), now()],
-                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<i64>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                    ))
+                },
             )
             .optional()?
             .and_then(|(person, task)| match (person, task) {
@@ -275,7 +283,9 @@ impl Store {
     pub fn repos(&self) -> Result<Vec<String>> {
         let db = self.lock();
         let mut query = db.prepare("SELECT name FROM repos ORDER BY name")?;
-        let names = query.query_map([], |row| row.get(0))?.collect::<Rows<_>>()?;
+        let names = query
+            .query_map([], |row| row.get(0))?
+            .collect::<Rows<_>>()?;
         Ok(names)
     }
 
@@ -359,8 +369,10 @@ impl Store {
     }
 
     pub fn set_step(&self, id: i64, step: &str) -> Result<()> {
-        self.lock()
-            .execute("UPDATE tasks SET step = ?2 WHERE id = ?1", params![id, step])?;
+        self.lock().execute(
+            "UPDATE tasks SET step = ?2 WHERE id = ?1",
+            params![id, step],
+        )?;
         Ok(())
     }
 
@@ -399,8 +411,9 @@ impl Store {
 
     pub fn changes(&self) -> Result<Vec<Change>> {
         let db = self.lock();
-        let mut query =
-            db.prepare(&format!("{CHANGE_COLUMNS} ORDER BY changes.id DESC LIMIT 300"))?;
+        let mut query = db.prepare(&format!(
+            "{CHANGE_COLUMNS} ORDER BY changes.id DESC LIMIT 300"
+        ))?;
         let changes = query.query_map([], change)?.collect::<Rows<_>>()?;
         Ok(changes)
     }

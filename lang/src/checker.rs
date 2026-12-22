@@ -216,8 +216,7 @@ impl<'a> Checker<'a> {
             [only] => **only == Type::list(Type::Text),
             _ => false,
         };
-        let result_fits =
-            *result == Type::Unit || *result == Type::result(Type::Unit, Type::Text);
+        let result_fits = *result == Type::Unit || *result == Type::result(Type::Unit, Type::Text);
         if !params_fit || !result_fits {
             self.report(
                 Diagnostic::new("T110", span, "`main` has the wrong shape").options([
@@ -248,8 +247,10 @@ impl<'a> Checker<'a> {
                 uses.clone(),
             ),
             TypeExprKind::Named(name, arguments) => {
-                let mut converted: Vec<_> =
-                    arguments.iter().map(|argument| self.convert(argument)).collect();
+                let mut converted: Vec<_> = arguments
+                    .iter()
+                    .map(|argument| self.convert(argument))
+                    .collect();
                 let wanted = match name.as_str() {
                     "List" | "Map" | "Option" => 1,
                     "Result" => 2,
@@ -260,9 +261,17 @@ impl<'a> Checker<'a> {
                         Diagnostic::new(
                             "T101",
                             expr.span,
-                            format!("`{name}` takes {wanted} type arguments, found {}", converted.len()),
+                            format!(
+                                "`{name}` takes {wanted} type arguments, found {}",
+                                converted.len()
+                            ),
                         )
-                        .options(["List<Text>", "Map<Int>", "Option<Text>", "Result<Text, Text>"]),
+                        .options([
+                            "List<Text>",
+                            "Map<Int>",
+                            "Option<Text>",
+                            "Result<Text, Text>",
+                        ]),
                     );
                 }
                 let last = converted.pop();
@@ -326,7 +335,10 @@ impl<'a> Checker<'a> {
             Type::Option(item) => Type::Option(inner(&item)),
             Type::Result(ok, err) => Type::Result(inner(&ok), inner(&err)),
             Type::Function(params, result, uses) => Type::Function(
-                params.iter().map(|param| self.resolve_fully(param)).collect(),
+                params
+                    .iter()
+                    .map(|param| self.resolve_fully(param))
+                    .collect(),
                 inner(&result),
                 uses,
             ),
@@ -377,11 +389,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let (expected, found) = (self.resolve_fully(expected), self.resolve_fully(found));
-        let problem = Diagnostic::new(
-            "T100",
-            span,
-            format!("expected {expected}, found {found}"),
-        );
+        let problem = Diagnostic::new("T100", span, format!("expected {expected}, found {found}"));
         let fix = match (&expected, &found) {
             (Type::Float, Type::Int) => Some("convert it with `.to_float()`".to_owned()),
             (Type::Int, Type::Float) => Some("convert it with `.round()`".to_owned()),
@@ -439,7 +447,10 @@ impl<'a> Checker<'a> {
     }
 
     fn find(&self, name: &str) -> Option<&Binding> {
-        self.bindings.iter().rev().find(|binding| binding.name == name)
+        self.bindings
+            .iter()
+            .rev()
+            .find(|binding| binding.name == name)
     }
 
     fn require(&mut self, wanted: Capability, span: Span) {
@@ -549,8 +560,14 @@ impl<'a> Checker<'a> {
                     );
                 } else if level < self.context.collected.len() {
                     self.report(
-                        Diagnostic::new("N105", span, format!("`{name}` belongs to the outer function and cannot be changed here"))
-                            .fix("use a `for` loop, or return the new value"),
+                        Diagnostic::new(
+                            "N105",
+                            span,
+                            format!(
+                                "`{name}` belongs to the outer function and cannot be changed here"
+                            ),
+                        )
+                        .fix("use a `for` loop, or return the new value"),
                     );
                 }
                 let found = self.infer(value, Some(&ty));
@@ -602,7 +619,10 @@ impl<'a> Checker<'a> {
             *depth += 1;
         }
         let found = self.block(body);
-        self.discard(&found, body.statements.last().map_or(span, |last| last.span));
+        self.discard(
+            &found,
+            body.statements.last().map_or(span, |last| last.span),
+        );
         if let Some(depth) = self.context.loops.last_mut() {
             *depth -= 1;
         }
@@ -622,7 +642,9 @@ impl<'a> Checker<'a> {
         options = sorted(options);
         let hint = match name {
             "len" => Some("call it as a method: `value.len()`"),
-            "str" | "int" | "float" | "String" => Some("convert with `.to_text()`, `.parse_int()` or `.to_float()`"),
+            "str" | "int" | "float" | "String" => {
+                Some("convert with `.to_text()`, `.parse_int()` or `.to_float()`")
+            }
             "println" | "console" => Some("use `print(value)`"),
             "null" | "nil" | "undefined" => Some("use `None`"),
             "True" => Some("write `true`"),
@@ -729,7 +751,11 @@ impl<'a> Checker<'a> {
         if RESERVED.contains(&name) || MODULES.contains(&name) {
             return self.fail(
                 Diagnostic::new("N106", span, format!("`{name}` cannot be used as a value"))
-                    .options(module_members(name).iter().map(|member| format!("{name}.{member}(...)"))),
+                    .options(
+                        module_members(name)
+                            .iter()
+                            .map(|member| format!("{name}.{member}(...)")),
+                    ),
             );
         }
         self.unknown_name(name, span)
@@ -776,7 +802,9 @@ impl<'a> Checker<'a> {
                 format!("`{}` does not work on {shown}", op.symbol()),
             );
             return self.fail(match ty {
-                Type::List(_) if op == BinaryOp::Add => problem.fix("join lists with `.concat(other)`"),
+                Type::List(_) if op == BinaryOp::Add => {
+                    problem.fix("join lists with `.concat(other)`")
+                }
                 _ => problem,
             });
         }
@@ -806,16 +834,24 @@ impl<'a> Checker<'a> {
             other => {
                 let shown = self.resolve_fully(&other);
                 return self.fail(
-                    Diagnostic::new("T107", span, format!("`?` needs a Result or Option, found {shown}"))
-                        .fix("remove the `?`"),
+                    Diagnostic::new(
+                        "T107",
+                        span,
+                        format!("`?` needs a Result or Option, found {shown}"),
+                    )
+                    .fix("remove the `?`"),
                 );
             }
         };
         if !self.unify(&outer, &wanted) {
             let (outer, wanted) = (self.resolve_fully(&outer), self.resolve_fully(&wanted));
             self.report(
-                Diagnostic::new("T107", span, format!("`?` would return {wanted}, but this function returns {outer}"))
-                    .fix("change the function's result type, or handle the value with `match`"),
+                Diagnostic::new(
+                    "T107",
+                    span,
+                    format!("`?` would return {wanted}, but this function returns {outer}"),
+                )
+                .fix("change the function's result type, or handle the value with `match`"),
             );
         }
         value
@@ -854,7 +890,8 @@ impl<'a> Checker<'a> {
             other => {
                 let shown = self.resolve_fully(&other);
                 let methods = methods_of(&other);
-                let problem = Diagnostic::new("N107", span, format!("{shown} has no field `{field}`"));
+                let problem =
+                    Diagnostic::new("N107", span, format!("{shown} has no field `{field}`"));
                 self.fail(if methods.contains(&field) {
                     problem.fix(format!("call it: `.{field}(...)`"))
                 } else {
@@ -891,7 +928,12 @@ impl<'a> Checker<'a> {
             None => {
                 let ty = self.fail(
                     Diagnostic::new("N107", span, format!("{name} has no variant `{variant}`"))
-                        .options(declared.variants.iter().map(|(found, _)| format!("{name}.{found}"))),
+                        .options(
+                            declared
+                                .variants
+                                .iter()
+                                .map(|(found, _)| format!("{name}.{found}")),
+                        ),
                 );
                 Some((ty, None))
             }
@@ -942,8 +984,12 @@ impl<'a> Checker<'a> {
                         }
                         Some(None) => {
                             self.report(
-                                Diagnostic::new("T106", span, format!("`{declared}.{member}` holds no value"))
-                                    .fix(format!("write `{declared}.{member}` without brackets")),
+                                Diagnostic::new(
+                                    "T106",
+                                    span,
+                                    format!("`{declared}.{member}` holds no value"),
+                                )
+                                .fix(format!("write `{declared}.{member}` without brackets")),
                             );
                         }
                         None => {}
@@ -969,7 +1015,13 @@ impl<'a> Checker<'a> {
         self.call_value(&ty, label, arguments, span)
     }
 
-    fn call_value(&mut self, ty: &Type, label: &str, arguments: &'a [Argument], span: Span) -> Type {
+    fn call_value(
+        &mut self,
+        ty: &Type,
+        label: &str,
+        arguments: &'a [Argument],
+        span: Span,
+    ) -> Type {
         match self.resolve(ty) {
             Type::Function(params, result, uses) => {
                 self.arguments(label, &params, arguments, span);
@@ -986,7 +1038,11 @@ impl<'a> Checker<'a> {
             }
             other => {
                 let shown = self.resolve_fully(&other);
-                self.fail(Diagnostic::new("T105", span, format!("{shown} cannot be called")))
+                self.fail(Diagnostic::new(
+                    "T105",
+                    span,
+                    format!("{shown} cannot be called"),
+                ))
             }
         }
     }
@@ -1001,7 +1057,11 @@ impl<'a> Checker<'a> {
                 Diagnostic::new(
                     "T106",
                     span,
-                    format!("`{label}` takes {} arguments, found {}", params.len(), arguments.len()),
+                    format!(
+                        "`{label}` takes {} arguments, found {}",
+                        params.len(),
+                        arguments.len()
+                    ),
                 )
                 .fix(format!("call it as `{label}({})`", shown.join(", "))),
             );
@@ -1009,8 +1069,12 @@ impl<'a> Checker<'a> {
         for (index, argument) in arguments.iter().enumerate() {
             if argument.name.is_some() {
                 self.report(
-                    Diagnostic::new("T106", argument.value.span, "only records take named arguments")
-                        .fix("pass the values in order, without names"),
+                    Diagnostic::new(
+                        "T106",
+                        argument.value.span,
+                        "only records take named arguments",
+                    )
+                    .fix("pass the values in order, without names"),
                 );
             }
             let expected = params.get(index);
@@ -1111,8 +1175,11 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 return self.fail(
-                    Diagnostic::new("N107", span, format!("`{module}` has no `{member}`"))
-                        .options(module_members(module).iter().map(|name| format!("{module}.{name}"))),
+                    Diagnostic::new("N107", span, format!("`{module}` has no `{member}`")).options(
+                        module_members(module)
+                            .iter()
+                            .map(|name| format!("{module}.{name}")),
+                    ),
                 );
             }
         };
@@ -1126,13 +1193,15 @@ impl<'a> Checker<'a> {
                 },
                 span,
             ),
-            Effect::Target(action) => match arguments.first().map(|argument| &argument.value.kind) {
-                Some(ExprKind::Text(target)) => match literal_target(action, target) {
-                    Ok(wanted) => self.require(wanted, span),
-                    Err(message) => self.report(Diagnostic::new("P100", span, message)),
-                },
-                _ => self.require_any(action, span),
-            },
+            Effect::Target(action) => {
+                match arguments.first().map(|argument| &argument.value.kind) {
+                    Some(ExprKind::Text(target)) => match literal_target(action, target) {
+                        Ok(wanted) => self.require(wanted, span),
+                        Err(message) => self.report(Diagnostic::new("P100", span, message)),
+                    },
+                    _ => self.require_any(action, span),
+                }
+            }
         }
         result
     }
@@ -1260,8 +1329,12 @@ impl<'a> Checker<'a> {
         for (param, argument) in params.iter_mut().zip(arguments) {
             if argument.name.is_some() {
                 self.report(
-                    Diagnostic::new("T106", argument.value.span, "only records take named arguments")
-                        .fix("pass the values in order, without names"),
+                    Diagnostic::new(
+                        "T106",
+                        argument.value.span,
+                        "only records take named arguments",
+                    )
+                    .fix("pass the values in order, without names"),
                 );
             }
             let found = self.infer(&argument.value, Some(param));
@@ -1331,13 +1404,20 @@ impl<'a> Checker<'a> {
             self.bindings.truncate(mark);
             self.expect_type(&result, &found, arm.body.span);
             result = self.join(result, found);
-            complete |= matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Bind(_));
+            complete |= matches!(
+                arm.pattern.kind,
+                PatternKind::Wildcard | PatternKind::Bind(_)
+            );
         }
         let patterns: Vec<_> = arms.iter().map(|arm| &arm.pattern.kind).collect();
         if let Some(missing) = self.missing(&ty, &patterns) {
             self.report(
-                Diagnostic::new("M100", span, format!("this match does not handle `{missing}`"))
-                    .fix(format!("add a case: `{missing} => ...`")),
+                Diagnostic::new(
+                    "M100",
+                    span,
+                    format!("this match does not handle `{missing}`"),
+                )
+                .fix(format!("add a case: `{missing} => ...`")),
             );
         }
         result

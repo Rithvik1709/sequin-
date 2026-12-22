@@ -67,8 +67,12 @@ fn paths(bytes: &[u8]) -> Vec<String> {
 
 impl Repo {
     pub fn create(path: PathBuf) -> Result<Self> {
-        let output = quiet(Command::new("git").args(["init", "--quiet", "--bare", "--initial-branch=main"]).arg(&path))
-            .output()?;
+        let output = quiet(
+            Command::new("git")
+                .args(["init", "--quiet", "--bare", "--initial-branch=main"])
+                .arg(&path),
+        )
+        .output()?;
         if output.status.success() {
             Ok(Self { path })
         } else {
@@ -156,12 +160,21 @@ impl Repo {
 
     pub fn patch(&self, old: &str, new: &str) -> Result<String> {
         const LIMIT: usize = 400_000;
-        let mut patch = self.run(&["diff", "--no-ext-diff", "--no-textconv", "--no-color", old, new])?;
+        let mut patch = self.run(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            old,
+            new,
+        ])?;
         let cut = patch.len() > LIMIT;
         patch.truncate(LIMIT);
         let mut patch = String::from_utf8_lossy(&patch).into_owned();
         if cut {
-            patch.push_str("\n[the rest of this diff is too long to show; clone the branch to read it]\n");
+            patch.push_str(
+                "\n[the rest of this diff is too long to show; clone the branch to read it]\n",
+            );
         }
         Ok(patch)
     }
@@ -183,12 +196,16 @@ impl Repo {
         message: &str,
     ) -> Result<String> {
         let email = format!("{person}@sequin.local");
-        let output = quiet(
-            Command::new("git")
-                .arg("--git-dir")
-                .arg(&self.path)
-                .args(["commit-tree", &merge.tree, "-p", main, "-p", head, "-m", message]),
-        )
+        let output = quiet(Command::new("git").arg("--git-dir").arg(&self.path).args([
+            "commit-tree",
+            &merge.tree,
+            "-p",
+            main,
+            "-p",
+            head,
+            "-m",
+            message,
+        ]))
         .env("GIT_AUTHOR_NAME", person)
         .env("GIT_AUTHOR_EMAIL", &email)
         .env("GIT_COMMITTER_NAME", person)

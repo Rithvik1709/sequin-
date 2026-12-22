@@ -42,7 +42,11 @@ enum Command {
         file: PathBuf,
         #[arg(long, value_name = "PERMISSION", value_parser = Capability::parse)]
         allow: Vec<Capability>,
-        #[arg(long, value_name = "FILE", help = "Append every outside call to this file")]
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Append every outside call to this file"
+        )]
         log: Option<PathBuf>,
         #[arg(long, default_value_t = Budget::default().steps)]
         max_steps: u64,
@@ -241,18 +245,15 @@ fn test(files: &[PathBuf], as_json: bool) -> Result<u8, String> {
         for test in program.tests() {
             let mut output = std::io::sink();
             let gateway = Gateway::new(Capabilities::new(), None);
-            let outcome = Interpreter::new(&program, gateway, Budget::default(), &mut output)
-                .run_test(test);
+            let outcome =
+                Interpreter::new(&program, gateway, Budget::default(), &mut output).run_test(test);
             failed |= outcome.is_err();
             if !as_json {
                 match &outcome {
                     Ok(()) => println!("{}: pass {}", file.display(), test.name),
-                    Err(fault) => println!(
-                        "{}: FAIL {}\n  {}",
-                        file.display(),
-                        test.name,
-                        fault.detail
-                    ),
+                    Err(fault) => {
+                        println!("{}: FAIL {}\n  {}", file.display(), test.name, fault.detail)
+                    }
                 }
             }
             results.push(json!({
@@ -315,8 +316,14 @@ fn git(arguments: &[&str]) -> Result<Vec<u8>, String> {
 
 fn commit(name: &str) -> Result<String, String> {
     let spec = format!("{name}^{{commit}}");
-    let id = git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &spec])
-        .map_err(|_| format!("`{name}` is not a branch or commit here"))?;
+    let id = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        &spec,
+    ])
+    .map_err(|_| format!("`{name}` is not a branch or commit here"))?;
     Ok(String::from_utf8_lossy(&id).trim().to_owned())
 }
 
@@ -331,7 +338,10 @@ fn diff(range: &str, as_json: bool, deny_new: bool) -> Result<u8, String> {
         .to_owned();
     let listing = git(&["diff", "--name-only", "--no-renames", "-z", &base, &new])?;
     let listing = String::from_utf8_lossy(&listing).into_owned();
-    let paths: Vec<_> = listing.split('\0').filter(|path| !path.is_empty()).collect();
+    let paths: Vec<_> = listing
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .collect();
     let show_file = |commit: &str, path: &str| {
         git(&["show", &format!("{commit}:{path}")])
             .ok()

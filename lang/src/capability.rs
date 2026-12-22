@@ -131,10 +131,8 @@ fn example_scope(action: &str) -> &'static str {
 fn normalise_scope(action: &str, raw: &str) -> Result<String, String> {
     match action {
         "env.read" => {
-            let valid = !raw.is_empty()
-                && raw
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let valid =
+                !raw.is_empty() && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if valid {
                 Ok(raw.to_owned())
             } else {
@@ -146,7 +144,9 @@ fn normalise_scope(action: &str, raw: &str) -> Result<String, String> {
                 return Err("leave the scheme out of a web target, for example \"api.github.com/repos/acme/app\"".to_owned());
             }
             if raw.contains(['*', '?', '#', '@']) {
-                return Err(format!("`{raw}` must be a plain host with an optional path"));
+                return Err(format!(
+                    "`{raw}` must be a plain host with an optional path"
+                ));
             }
             web_target(&format!("https://{raw}"))
         }
@@ -176,7 +176,8 @@ pub fn clean_path(raw: &str) -> Result<String, String> {
 }
 
 pub fn web_target(address: &str) -> Result<String, String> {
-    let url = Url::parse(address).map_err(|error| format!("`{address}` is not a web address: {error}"))?;
+    let url = Url::parse(address)
+        .map_err(|error| format!("`{address}` is not a web address: {error}"))?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err("web addresses must not contain a username or password".to_owned());
     }

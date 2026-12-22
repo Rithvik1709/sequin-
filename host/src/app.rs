@@ -51,7 +51,9 @@ impl App {
                 path: self.data.join("repos").join(format!("{name}.git")),
             })
         } else {
-            Err(Error::missing(format!("there is no repository called `{name}`")))
+            Err(Error::missing(format!(
+                "there is no repository called `{name}`"
+            )))
         }
     }
 }
@@ -149,7 +151,10 @@ pub async fn merge(app: &Shared, id: i64, head: &str, person: &str) -> Result<()
     }
     let problems = blockers(&change);
     if !problems.is_empty() {
-        return Err(Error::conflict(format!("cannot merge: {}", problems.join("; "))));
+        return Err(Error::conflict(format!(
+            "cannot merge: {}",
+            problems.join("; ")
+        )));
     }
     let repo = app.repo(&name)?;
     let main = repo

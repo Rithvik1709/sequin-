@@ -10,9 +10,18 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "sequin-host", version, about = "A git host and board for coding agents")]
+#[command(
+    name = "sequin-host",
+    version,
+    about = "A git host and board for coding agents"
+)]
 struct Cli {
-    #[arg(long, default_value = "data", global = true, help = "Where everything is stored")]
+    #[arg(
+        long,
+        default_value = "data",
+        global = true,
+        help = "Where everything is stored"
+    )]
     data: PathBuf,
     #[command(subcommand)]
     command: Command,
@@ -26,7 +35,11 @@ enum Command {
     Serve {
         #[arg(long, default_value_t = 7070)]
         port: u16,
-        #[arg(long, default_value_t = 5, help = "Pause new work when this many changes are open")]
+        #[arg(
+            long,
+            default_value_t = 5,
+            help = "Pause new work when this many changes are open"
+        )]
         review_limit: usize,
         #[arg(long, help = "Run agents without the file sandbox")]
         unsandboxed_agents: bool,

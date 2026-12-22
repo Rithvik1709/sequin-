@@ -32,7 +32,9 @@ pub fn compare(path: &str, old: Option<&str>, new: Option<&str>) -> FileDiff {
         path: path.to_owned(),
         ..FileDiff::default()
     };
-    let before = old.and_then(|source| declared(source).ok()).unwrap_or_default();
+    let before = old
+        .and_then(|source| declared(source).ok())
+        .unwrap_or_default();
     let after = match new.map(declared) {
         None => Vec::new(),
         Some(Ok(after)) => after,
@@ -57,7 +59,10 @@ fn changes(functions: &Declared, known: &Capabilities) -> Vec<Change> {
     let all = union(functions);
     all.iter()
         .filter(|wanted| !covered(known, wanted))
-        .filter(|wanted| !all.iter().any(|other| other != *wanted && other.covers(wanted)))
+        .filter(|wanted| {
+            !all.iter()
+                .any(|other| other != *wanted && other.covers(wanted))
+        })
         .map(|wanted: &Capability| Change {
             permission: wanted.to_string(),
             meaning: wanted.describe(),

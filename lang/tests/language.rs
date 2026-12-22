@@ -84,7 +84,8 @@ fn examples_check_format_and_pass_their_tests() {
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
         with_large_stack(|| {
-            let program = analyse(&source).unwrap_or_else(|problems| panic!("{file:?} {problems:#?}"));
+            let program =
+                analyse(&source).unwrap_or_else(|problems| panic!("{file:?} {problems:#?}"));
             assert_eq!(format::format(&program), source, "{file:?}");
             assert!(program.tests().count() > 0, "{file:?}");
             for test in program.tests() {
@@ -142,7 +143,10 @@ fn nothing_runs_unless_every_permission_is_granted() {
     let source = "fn main() uses clock.now { print(\"started\")\nprint(clock.now() > 0) }";
     let refused = run(source, &[]);
     assert_eq!(refused.output, "");
-    assert_eq!(refused.fault.unwrap(), (FaultKind::Permission, "P200".into()));
+    assert_eq!(
+        refused.fault.unwrap(),
+        (FaultKind::Permission, "P200".into())
+    );
     assert_eq!(run(source, &["clock.now"]).output, "started\ntrue\n");
 }
 
@@ -167,7 +171,10 @@ fn files_outside_the_scope_are_blocked_even_through_links() {
         )
     };
     let all = [read.as_str(), write.as_str(), delete.as_str()];
-    assert_eq!(run(&program("print(fs.read(q)?)", "open/a.txt"), &all).output, "fine\n");
+    assert_eq!(
+        run(&program("print(fs.read(q)?)", "open/a.txt"), &all).output,
+        "fine\n"
+    );
     for path in ["secret.txt", "open/link", "open/up/secret.txt"] {
         let blocked = run(&program("print(fs.read(q)?)", path), &all);
         assert_eq!(blocked.fault.unwrap().1, "P201", "{path}");
@@ -179,7 +186,11 @@ fn files_outside_the_scope_are_blocked_even_through_links() {
     let through = run(&program("fs.delete(q)?", "open/up/secret.txt"), &all);
     assert_eq!(through.fault.unwrap().1, "P201");
     assert!(root.join("secret.txt").exists());
-    assert!(run(&program("fs.delete(q)?", "open/link"), &all).fault.is_none());
+    assert!(
+        run(&program("fs.delete(q)?", "open/link"), &all)
+            .fault
+            .is_none()
+    );
     assert!(root.join("secret.txt").exists());
 }
 
@@ -210,10 +221,22 @@ fn web_calls_stay_inside_the_scope_and_ignore_redirects() {
     });
     let scope = format!("http.get(\"127.0.0.1:{port}/open\")");
     let program = |path: &str| {
-        format!("fn main() -> Result<Unit, Text> uses {scope} {{ let path = \"{path}\"\nprint(http.get(f\"http://127.0.0.1:{port}/{{path}}\")?)\nOk(()) }}")
+        format!(
+            "fn main() -> Result<Unit, Text> uses {scope} {{ let path = \"{path}\"\nprint(http.get(f\"http://127.0.0.1:{port}/{{path}}\")?)\nOk(()) }}"
+        )
     };
-    for path in ["secret", "open/../secret", "open/%2e%2e/secret", "opened", "open%2f..%2fsecret"] {
-        assert_eq!(run(&program(path), &[&scope]).fault.unwrap().1, "P201", "{path}");
+    for path in [
+        "secret",
+        "open/../secret",
+        "open/%2e%2e/secret",
+        "opened",
+        "open%2f..%2fsecret",
+    ] {
+        assert_eq!(
+            run(&program(path), &[&scope]).fault.unwrap().1,
+            "P201",
+            "{path}"
+        );
     }
     assert_eq!(run(&program("open/a"), &[&scope]).output, "hi\n");
     assert_eq!(
@@ -234,8 +257,14 @@ fn runaway_programs_are_stopped() {
     };
     for (source, code) in [
         ("fn main() { while true {} }", "B100"),
-        ("fn f(x: Int) -> Int { f(x + 1) }\nfn main() { print(f(0)) }", "B103"),
-        ("fn main() { var t = \"xxxxxxxxxxxxxxxx\"\nwhile true { t = t + t } }", "B1"),
+        (
+            "fn f(x: Int) -> Int { f(x + 1) }\nfn main() { print(f(0)) }",
+            "B103",
+        ),
+        (
+            "fn main() { var t = \"xxxxxxxxxxxxxxxx\"\nwhile true { t = t + t } }",
+            "B1",
+        ),
     ] {
         let (kind, found) = run_with(source, &[], small).fault.unwrap();
         assert_eq!(kind, FaultKind::Budget);
@@ -246,7 +275,10 @@ fn runaway_programs_are_stopped() {
         time: Duration::from_millis(50),
     };
     assert_eq!(
-        run_with("fn main() { while true {} }", &[], timed).fault.unwrap().1,
+        run_with("fn main() { while true {} }", &[], timed)
+            .fault
+            .unwrap()
+            .1,
         "B101"
     );
 }
@@ -254,13 +286,24 @@ fn runaway_programs_are_stopped() {
 #[test]
 fn deeply_nested_source_is_refused_without_crashing() {
     for source in [
-        format!("fn main() {{ print({}1{}) }}", "(".repeat(5000), ")".repeat(5000)),
+        format!(
+            "fn main() {{ print({}1{}) }}",
+            "(".repeat(5000),
+            ")".repeat(5000)
+        ),
         format!("fn main() {{ print(1{}) }}", " + 1".repeat(5000)),
         format!("fn main() {{ print({}1) }}", "-".repeat(5000)),
         format!("fn main() {{ print(\"a\"{}) }}", ".trim()".repeat(5000)),
-        format!("fn f(x: {}Int{}) {{}}", "List<".repeat(5000), ">".repeat(5000)),
+        format!(
+            "fn f(x: {}Int{}) {{}}",
+            "List<".repeat(5000),
+            ">".repeat(5000)
+        ),
         format!("fn main() {{ {} }}", "if true { ".repeat(5000)),
-        format!("fn main() {{ if true {{}} {} }}", "else if true {} ".repeat(5000)),
+        format!(
+            "fn main() {{ if true {{}} {} }}",
+            "else if true {} ".repeat(5000)
+        ),
     ] {
         assert!(codes(&source).contains(&"S103"), "{}", &source[..40]);
     }
@@ -286,9 +329,15 @@ fn common_mistakes_are_caught() {
         ("fn main() { print(y) }", "N100"),
         ("fn main() { print(1 + \"a\") }", "T100"),
         ("fn main() { print([1].size()) }", "N107"),
-        ("fn f() -> Result<Unit, Text> { Ok(()) }\nfn main() { f() }", "T102"),
+        (
+            "fn f() -> Result<Unit, Text> { Ok(()) }\nfn main() { f() }",
+            "T102",
+        ),
         ("fn f() -> Int { json.parse(\"1\")?\n1 }", "T107"),
-        ("fn main() { var n = 0\nlet _ = [1].map(fn(x) { n = x\nx }) }", "N105"),
+        (
+            "fn main() { var n = 0\nlet _ = [1].map(fn(x) { n = x\nx }) }",
+            "N105",
+        ),
         ("fn main() { return\nprint(1) }", "T108"),
         ("record P { x: Int }\nfn main() { print(P(y: 1)) }", "N107"),
         ("fn main() { let f = fn(x) { x.len() } }", "T103"),
@@ -296,7 +345,11 @@ fn common_mistakes_are_caught() {
         ("def main() {}", "S101"),
         ("fn main() { print('a') }", "S004"),
     ] {
-        assert!(codes(source).contains(&code), "{source}: {:?}", codes(source));
+        assert!(
+            codes(source).contains(&code),
+            "{source}: {:?}",
+            codes(source)
+        );
     }
 }
 
@@ -335,9 +388,15 @@ fn main() -> Result<Unit, Text> {
         "[11, 13]\nb-a\nél5\n3.5\n4\n{\"k\": [Some(1), None]}\n4\n"
     );
     assert_eq!(result.failure.unwrap(), "3 is odd");
-    assert_eq!(run("fn main() { print(1 / 0) }", &[]).fault.unwrap().1, "R102");
     assert_eq!(
-        run("fn main() { print(9223372036854775807 + 1) }", &[]).fault.unwrap().1,
+        run("fn main() { print(1 / 0) }", &[]).fault.unwrap().1,
+        "R102"
+    );
+    assert_eq!(
+        run("fn main() { print(9223372036854775807 + 1) }", &[])
+            .fault
+            .unwrap()
+            .1,
         "R106"
     );
 }
@@ -354,5 +413,8 @@ fn diffs_report_gained_and_lost_access() {
     assert_eq!(compare("a.sqn", Some(new), None).lost.len(), 2);
     assert_eq!(compare("a.sqn", None, Some(old)).gained.len(), 1);
     assert_eq!(compare("a.sqn", Some("broken"), Some(old)).gained.len(), 1);
-    assert_eq!(compare("a.sqn", Some(old), Some("broken")).problems.len(), 1);
+    assert_eq!(
+        compare("a.sqn", Some(old), Some("broken")).problems.len(),
+        1
+    );
 }
