@@ -1,0 +1,107 @@
+# Pick up Sequin here
+
+Last updated: 22 December 2026. Update "Where things stand" and "Next" whenever you stop work.
+
+## What we are building
+
+One person runs several coding agents from one board. The agents push code to our own git host, and the person sees what each change can newly do before approving it.
+
+- **Language** (`lang/`): Sequin, a small typed language for agents. Programs are `.sqn` files, and each function lists what it can touch.
+- **Host** (`host/`): a git server and web server for one computer. It runs the agents, reviews and merges.
+- **Board** (`board/`): the web page, in plain HTML, CSS and JavaScript. It is built into the host, so rebuild and restart the host after changing it.
+
+More detail: [plan](docs/plan.md), [language guide](docs/language.md), [security notes](docs/security.md), [research report](docs/research/report.md) and the notes beside it.
+
+## Set up a new laptop
+
+You need git, Rust (built with 1.99) and, for the Claude agent, Node.js (used 24) and a signed-in Claude Code. Only macOS has been tested.
+
+```sh
+git clone https://github.com/Rithvik1709/sequin-.git
+cd sequin-
+git config user.email rithvikbng@gmail.com
+cargo test --workspace
+cargo build --release
+./target/release/sequin-host person rithvik
+./target/release/sequin-host serve
+```
+
+Set the email before the first commit: git does not carry it over with a clone. The tests should show 20 passing.
+
+Open http://127.0.0.1:7070 and sign in with the token printed by the `person` command. The [README](README.md) shows how to push a repository to the host.
+
+**The board's data does not move with git.** Repositories, tasks and tokens live in `data/`, which git ignores. A new laptop starts with an empty board and a new token. To move them, stop the host and copy `data/` privately. Never commit it.
+
+## Rules for this project
+
+- No comments in the code, including tests, examples, HTML and CSS.
+- Commits use rithvikbng@gmail.com only. No work email anywhere in the repository.
+- Keep replies and docs short and in plain words.
+- Ask before committing, pushing, or running a real agent that uses paid usage.
+
+## Decisions made
+
+- Build the language first, then the host, then the board.
+- Standard git underneath, with no new git format.
+- Claude Code is the first agent, connected through the Agent Client Protocol (ACP).
+- Rust, with an interpreter first. Storage is SQLite.
+- A person must approve new permissions. Approval covers one exact commit.
+- `main` accepts one first push, then changes only by merging on the board.
+
+## Where things stand
+
+Plan steps 2 to 6 have a working first version. From step 1, the examples, guide and security notes exist; no separate board sketches were made. From step 7, overlap warnings and the work limit are done.
+
+| Checked | Result |
+|---|---|
+| Automated tests | 20 pass: 16 language, 4 full host flows |
+| Demo flow: ask, allow, flag new access, approve, merge | Passes with a scripted agent |
+| Board in Chrome, wide and narrow | Looked at by hand, works |
+| Another AI agent writing Sequin from the guide | 5 of 5 small programs passed `check` first time |
+| Real Claude Code through ACP | Connects and opens a session; **has not done a task** |
+| Linux | **Not tested** |
+| Codex and Gemini CLI | **Not tested** |
+
+Known limits:
+
+- Only Sequin files get permission checks. Other files are listed as "not checked".
+- Agents run as you. They can reach your other files and the internet, but not the host's private data.
+- A message sent to a working agent waits until its turn ends.
+- "Try again" keeps the agent's folder but starts a new conversation.
+
+## Next
+
+1. Run one small real task with Claude Code from the board. Check the questions, cost, stop and push.
+2. Finish step 7: try Codex and Gemini CLI, and add a merge queue that tests again against the latest `main`.
+3. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
+4. Consider permission checks for Python, since most agents write Python or TypeScript.
+5. Test on Linux with bubblewrap.
+
+The research report also advises testing whether people want this before building much more. That has not been done.
+
+## Find your way around the code
+
+| To change | Look in |
+|---|---|
+| Syntax | `lang/src/lexer.rs`, `parser.rs`, `ast.rs`, `format.rs` |
+| Types and error messages | `lang/src/checker.rs`, `diagnostic.rs` |
+| Permission rules | `lang/src/capability.rs` |
+| Access to files, web, clock and so on | `lang/src/gateway.rs` (all outside access goes through here) |
+| Running programs and limits | `lang/src/interpreter.rs` |
+| Permission diff | `lang/src/diff.rs` |
+| Command line | `lang/src/main.rs`, `host/src/main.rs` |
+| Database | `host/src/store.rs` |
+| Git rules and merging | `host/src/git.rs` |
+| Review checks | `host/src/review.rs`, `app.rs` |
+| Talking to agents | `host/src/runner.rs` |
+| Sandbox | `host/src/sandbox.rs` |
+| Web addresses and sign-in | `host/src/web.rs` |
+
+`docs/language.md` is also sent to agents as instructions, so update it when the language changes. `host/examples/scripted_agent.rs` is the stand-in agent used by `host/tests/flow.rs`; it costs nothing to run.
+
+Before finishing any change:
+
+```sh
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
