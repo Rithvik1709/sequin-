@@ -14,11 +14,13 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
 const LANGUAGE_GUIDE: &str = include_str!("../../docs/language.md");
 const START_TIME: Duration = Duration::from_secs(180);
 const STOP_TIME: Duration = Duration::from_secs(5);
+const LAST_WORDS_TIME: Duration = Duration::from_secs(2);
 const GIT_TIME: Duration = Duration::from_secs(300);
 const MAX_LINE: usize = 32 * 1024 * 1024;
 const ASKING_MODE: &str = "default";
@@ -243,6 +245,7 @@ struct Session<'a> {
     lines: UnboundedReceiver<Value>,
     orders: UnboundedReceiver<Order>,
     errors: Arc<std::sync::Mutex<VecDeque<String>>>,
+    error_reader: JoinHandle<()>,
     waiting: Vec<(String, Value)>,
     queued: VecDeque<String>,
     speech: String,
@@ -286,7 +289,7 @@ impl<'a> Session<'a> {
         });
         let errors: Arc<std::sync::Mutex<VecDeque<String>>> = Arc::default();
         let kept = Arc::clone(&errors);
-        tokio::spawn(async move {
+        let error_reader = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut line = Vec::new();
             while read_line(&mut reader, &mut line).await {
@@ -307,6 +310,7 @@ impl<'a> Session<'a> {
             lines,
             orders,
             errors,
+            error_reader,
             waiting: Vec::new(),
             queued: VecDeque::new(),
             speech: String::new(),
@@ -392,13 +396,16 @@ impl<'a> Session<'a> {
 
     async fn send(&mut self, message: Value) -> Result<()> {
         let line = format!("{message}\n");
-        self.input
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|_| self.lost())
+        match self.input.write_all(line.as_bytes()).await {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.lost().await),
+        }
     }
 
-    fn lost(&self) -> Error {
+    async fn lost(&mut self) -> Error {
+        if !self.error_reader.is_finished() {
+            let _ = timeout(LAST_WORDS_TIME, &mut self.error_reader).await;
+        }
         let detail = self
             .errors
             .lock()
@@ -417,7 +424,7 @@ impl<'a> Session<'a> {
             tokio::select! {
                 message = self.lines.recv() => {
                     let Some(message) = message else {
-                        return Err(self.lost());
+                        return Err(self.lost().await);
                     };
                     if message.get("method").is_some() {
                         self.hear(message).await?;

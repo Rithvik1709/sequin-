@@ -174,6 +174,18 @@ impl Host {
         id
     }
 
+    fn wait_for(&self, wanted: impl Fn(&Value) -> bool) {
+        let limit = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < limit {
+            let board = self.get("/api/board");
+            if board["cards"].as_array().unwrap().iter().any(&wanted) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the expected card never appeared");
+    }
+
     fn wait(&self, key: &str, ready: impl Fn(&Value) -> bool) -> Value {
         let limit = Instant::now() + Duration::from_secs(20);
         let mut last = Value::Null;
@@ -361,6 +373,21 @@ fn trouble_is_reported_and_open_work_is_limited() {
             .unwrap()
             .contains("out of luck")
     );
+    host.post(
+        "/api/agents",
+        json!({
+            "name": "slow-to-explain",
+            "command": ["/bin/sh", "-c", "exec 1>&-; sleep 0.3; echo the real reason >&2; exit 1"]
+        }),
+    );
+    let late = host.post(
+        "/api/tasks",
+        json!({ "repo": "app", "agent": "slow-to-explain", "title": "Late", "prompt": "" }),
+    );
+    host.post(&format!("/api/tasks/{}/start", late["id"]), json!({}));
+    let late = host.wait(&format!("task-{}", late["id"]), in_column("needs_you"));
+    let note = late["task"]["note"].as_str().unwrap();
+    assert!(note.contains("the real reason"), "{note}");
     let idle = host.task("SAY nothing to do");
     let idle = host.wait(&format!("task-{idle}"), in_column("needs_you"));
     assert!(
@@ -381,6 +408,7 @@ fn trouble_is_reported_and_open_work_is_limited() {
         fs::write(work.join("job.sqn"), text).unwrap();
         succeed(&work, &["commit", "--quiet", "-am", branch]);
         succeed(&work, &["push", "--quiet", "origin", branch]);
+        host.wait_for(|card| card["change"]["branch"] == branch);
     }
     let failing = host.wait("change-1", |card| card["change"]["overlaps"][0].is_object());
     assert_eq!(failing["change"]["blockers"], json!(["tests fail"]));
