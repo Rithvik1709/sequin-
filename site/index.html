@@ -178,7 +178,7 @@ dd { margin: 0.3rem 0 0; max-width: 58ch; }
 .board p + p { margin-top: 1rem; }
 .board .inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.2rem 4rem; align-items: start; }
 .board figure { grid-column: 1 / -1; margin-top: 1.4rem; }
-.board img { display: block; width: 100%; height: auto; border: 1px solid var(--ink); border-bottom: 0; }
+.board img { display: block; width: 100%; height: auto; }
 figcaption { padding-bottom: 0.7rem; color: var(--soft); font-size: 0.95rem; }
 
 .limits { background: var(--night); color: #ffeaf0; }
@@ -214,10 +214,270 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
   .top nav { column-gap: 1.1rem; }
   code, pre { font-size: 0.82rem; }
 }
+
+.thread { display: none; }
+.hand { display: none; position: absolute; z-index: 4; top: 0; left: 0; color: #fff; pointer-events: none; }
+.waiting .hand { display: block; }
+.hand svg { display: block; width: 1.7rem; height: 1.7rem; overflow: visible; fill: var(--who); stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; }
+.hand span { display: block; width: max-content; margin: -0.35rem 0 0 1.05rem; padding: 0.15rem 0.65rem 0.2rem; background: var(--who); border: 1.5px solid #fff; border-radius: 0 0.8rem 0.8rem 0.8rem; font-size: 0.95rem; font-weight: 700; line-height: 1.35; }
+.by-billing { --who: #00754a; }
+.by-docs { --who: #2450e6; }
+.by-you { --who: #2b0615; }
+.field { position: relative; overflow: clip; }
+.field .hand { opacity: 0; transition: opacity 0.25s; }
+.field .hand.on { opacity: 1; }
+.tag { position: relative; }
+.tag .hand { top: 8.7rem; left: calc(100% - 2.4rem); }
+.seen .tag .hand { animation: guide 1.15s 0.35s backwards; }
+@keyframes guide {
+  0% { opacity: 0; translate: -23rem 5rem; animation-timing-function: ease-out; }
+  26% { opacity: 1; translate: -18.5rem 0; animation-timing-function: linear; }
+  87%, 100% { translate: 0 0; }
+}
+.git .ride { display: none; }
+.seam { display: none; width: 100%; height: clamp(5.5rem, 13vh, 8rem); }
+.waiting .seam { display: block; }
+.to-lemon { background-color: var(--page); color: var(--lemon); }
+.to-field { background-color: var(--lemon); color: var(--field); }
+.to-pink { background-color: var(--field); color: var(--pink); }
+.to-page { background-color: var(--night); color: var(--page); }
+#finale { display: block; width: 100%; height: clamp(12rem, 42vh, 25rem); background: #5e0726; cursor: grab; touch-action: pan-y; }
+
+.story { background: var(--field); color: #fff; }
+.pin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: 2rem 4rem;
+  align-items: center;
+  padding: 3.5rem var(--edge);
+}
+.telling ol { display: grid; gap: 1.4rem; margin: 1.6rem 0 0; padding: 0; list-style: none; }
+.story h2 { font-size: clamp(1.8rem, 1.2rem + 2.6vw, 3.2rem); }
+.telling li { font-size: 1.2rem; }
+.telling strong { display: block; margin-bottom: 0.3rem; font-size: 1.55rem; line-height: 1.15; }
+.dots { display: none; }
+.stage { --lane: 0; position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; height: clamp(30rem, 72vh, 38rem); }
+.lane { padding: 0.9rem 1rem; border: 2px dashed rgb(255 255 255 / 0.4); }
+.card { position: absolute; left: 0; }
+.card {
+  --row: 0rem;
+  top: 3.6rem;
+  width: calc((100% - 2rem) / 3);
+  height: calc((clamp(30rem, 72vh, 38rem) - 5.8rem) / 2);
+  padding: 1.6rem 1.5rem;
+  border: 0.7rem solid transparent;
+  border-block-width: 0;
+  background: #fffdf8 padding-box;
+  color: var(--night);
+  filter: drop-shadow(0 12px 14px rgb(43 6 21 / 0.4));
+  outline: 2px dashed #d9a9b9;
+  outline-offset: -1.2rem;
+  translate: calc(var(--lane) * (100% + 1rem)) var(--row);
+}
+.card b { display: block; font-size: 1.3rem; line-height: 1.2; }
+.card p { padding: 0.35rem 0.5rem; font-size: 1.05rem; font-weight: 600; line-height: 1.3; }
+.card .branch { margin: 0.3rem 0 0.6rem; padding: 0; font: 0.76rem "Red Hat Mono", ui-monospace, monospace; white-space: nowrap; }
+.fresh { background: var(--lemon); }
+.passed { background: #d9f2e2; }
+.docs { --row: calc((clamp(30rem, 72vh, 38rem) - 3.8rem) / 2); }
+.stamp {
+  position: absolute;
+  right: -0.9rem;
+  top: -1.5rem;
+  padding: 0.1rem 0.7rem;
+  background: var(--night);
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 700;
+  rotate: -7deg;
+}
+.story[data-step="3"] .card, .story[data-step="4"] .billing { --lane: 1; }
+.story[data-step="4"] .docs, .story[data-step="5"] .card { --lane: 2; }
+.story:is([data-step="1"], [data-step="2"]) :is(.fresh, .passed) { opacity: 0; }
+.story:is([data-step="1"], [data-step="2"], [data-step="3"]) .stamp { opacity: 0; scale: 2.2; rotate: 12deg; }
+
+.waiting .story { height: 460vh; height: 460svh; }
+.waiting .pin { position: sticky; top: 0; height: 100vh; height: 100svh; }
+.waiting .telling ol { grid-template-areas: "step"; }
+.waiting .telling li { grid-area: step; opacity: 0; translate: 0 1.6rem; transition: opacity 0.25s, translate 0.45s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.waiting .story[data-step="1"] li:nth-child(1), .waiting .story[data-step="2"] li:nth-child(2),
+.waiting .story[data-step="3"] li:nth-child(3), .waiting .story[data-step="4"] li:nth-child(4),
+.waiting .story[data-step="5"] li:nth-child(5) { opacity: 1; translate: 0 0; transition-delay: 0.15s; }
+.waiting .dots { display: flex; gap: 0.6rem; margin-top: 1.6rem; }
+.dots i { width: 1.15rem; height: 1.15rem; border-radius: 50%; background: radial-gradient(circle at 50% 22%, #2b0615 0 1.5px, transparent 2px), #7a0a32; transition: rotate 0.5s, background-color 0.3s; }
+.story[data-step="1"] i:nth-child(-n + 1), .story[data-step="2"] i:nth-child(-n + 2),
+.story[data-step="3"] i:nth-child(-n + 3), .story[data-step="4"] i:nth-child(-n + 4),
+.story[data-step="5"] i { background-color: #fff; rotate: x 360deg; }
+.waiting .card p { transition: opacity 0.3s 0.5s; }
+.stage { container-type: inline-size; --tall: clamp(30rem, 72vh, 38rem); --h: calc((var(--tall) - 5.8rem) / 2); }
+.ask { position: absolute; left: 1.5rem; bottom: 1.6rem; padding: 0.25rem 1.1rem; border-radius: 2rem; background: #1d5c3f; color: #fff; font-weight: 700; }
+.story:is([data-step="1"], [data-step="2"], [data-step="4"], [data-step="5"]) .ask { opacity: 0; }
+.stage .hand { transition: translate 0.7s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s; }
+.card .hand { top: 72%; left: 66%; }
+.card.billing { z-index: 2; }
+.hand q { display: block; max-width: 0; max-height: 0; overflow: hidden; quotes: none; font-weight: 600; opacity: 0; transition: max-width 0.15s, max-height 0.15s, opacity 0.08s; }
+.waiting .story[data-step="2"] .by-billing { translate: 4.6rem calc(var(--h) - 4.5rem); }
+.waiting .story[data-step="2"] q { max-width: 12.5rem; max-height: 4.5rem; opacity: 1; transition: max-width 0.45s 0.45s, max-height 0.45s 0.45s, opacity 0.3s 0.6s; }
+.story:is([data-step="4"], [data-step="5"]) .card .hand { opacity: 0; }
+.stage > .by-you {
+  --sx: calc((100cqw + 1rem) / 3);
+  --sy: 0rem;
+  --bx: 5.5rem;
+  --by: calc(3rem + var(--h) - 1.4rem);
+  --dx: 9rem;
+  --dy: calc(4.6rem + var(--h) * 1.7);
+  --rest: calc(var(--bx) + var(--sx)) calc(var(--by) + var(--sy));
+  opacity: 0;
+  translate: calc(var(--sx) * 2) calc(var(--tall) + 3rem);
+}
+.waiting .story[data-step="3"] .stage > .by-you { opacity: 1; translate: calc(var(--dx) + var(--sx) * 1.45) calc(var(--dy) + var(--sy) * 0.8); transition-delay: 0.7s; }
+.waiting .story[data-step="4"] .stage > .by-you { opacity: 1; translate: var(--rest); }
+.waiting .story[data-step="5"] .stage > .by-you { opacity: 1; translate: calc(var(--bx) + var(--sx) * 2) calc(var(--by) + var(--sy) * 2); }
+.waiting .story[data-step="4"][data-way="on"] .stage > .by-you { animation: decide 2s; }
+.waiting .story[data-step="5"][data-way="on"] .stage > .by-you { animation: finish 0.9s; }
+@keyframes decide {
+  0% { translate: calc(var(--dx) + var(--sx) * 1.45) calc(var(--dy) + var(--sy) * 0.8); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  16%, 20% { translate: calc(var(--dx) + var(--sx)) calc(var(--dy) + var(--sy)); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  48%, 52% { translate: calc(var(--dx) + var(--sx) * 2) calc(var(--dy) + var(--sy) * 2); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  76% { translate: var(--rest); scale: 1; }
+  81% { translate: var(--rest); scale: 0.78; }
+  88%, 100% { translate: var(--rest); scale: 1; }
+}
+@keyframes finish {
+  0%, 15% { translate: var(--rest); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  80%, 100% { translate: calc(var(--bx) + var(--sx) * 2) calc(var(--by) + var(--sy) * 2); }
+}
+.waiting .card { transition: translate 0.7s cubic-bezier(0.4, 0, 0.2, 1); }
+.waiting .docs { transition-delay: 0.1s; }
+.waiting .story[data-step="3"][data-way="on"] .card { animation: carry 0.8s; }
+.waiting .story[data-step="4"][data-way="on"] .docs { transition: translate 0.56s 0.4s cubic-bezier(0.4, 0, 0.2, 1); animation: carry 0.6s 0.38s; }
+.waiting .story[data-step="5"][data-way="on"] .billing { transition: translate 0.585s 0.135s cubic-bezier(0.4, 0, 0.2, 1); animation: carry 0.6s 0.12s; }
+@keyframes carry { 25%, 70% { rotate: 3deg; scale: 1.05; } }
+.waiting .ask { transition: opacity 0.2s; }
+.waiting .story[data-step="3"] .ask { transition-delay: 0.6s; }
+.waiting .story[data-step="4"][data-way="on"] .ask { transition-delay: 1.62s; }
+.waiting .stamp { transition: opacity 0.1s, scale 0.3s cubic-bezier(0.2, 1.4, 0.5, 1), rotate 0.3s; }
+.waiting .story[data-step="4"][data-way="on"] .stamp { transition-delay: 1.62s; }
+@media (max-width: 52rem) {
+  .pin { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 1.2rem; padding-block: 1.6rem 1rem; }
+  .story h2 { font-size: 1.6rem; }
+  .telling ol, .waiting .dots { margin-top: 0.9rem; }
+  .telling li { font-size: 1rem; }
+  .telling strong { font-size: 1.25rem; }
+  .stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 0.6rem; height: min(29rem, 58svh); }
+  .lane { padding: 0.3rem 0.7rem; font-size: 0.9rem; }
+  .docs { --row: 0rem; }
+  .stage { --tall: min(29rem, 58svh); --step: calc((min(29rem, 58svh) + 0.6rem) / 3); }
+  .ask { display: none; }
+  .card .hand { top: 60%; left: 52%; }
+  .hand span { font-size: 0.85rem; }
+  .card .branch { margin: 0 0 0.2rem; font-size: 0.66rem; }
+  .waiting .story[data-step="2"] .by-billing { translate: 1.2rem 1.9rem; }
+  .waiting .story[data-step="2"] q { max-width: 9.5rem; }
+  .stage > .by-you { --sx: 0rem; --sy: var(--step); --bx: 24cqw; --by: 6rem; --dx: 74cqw; --dy: 6rem; }
+  .card { top: 1.9rem; left: 2%; width: 47%; height: calc(var(--step) - 3rem); padding: 0.5rem 0.4rem; border-width: 0; outline-offset: -0.25rem; translate: 0 calc(var(--lane) * var(--step)); }
+  .docs { left: 51%; }
+  .card b { font-size: 0.92rem; }
+  .card p { padding: 0.1rem 0.3rem; font-size: 0.78rem; line-height: 1.2; }
+  .stamp { right: -0.2rem; top: -1.3rem; font-size: 0.95rem; }
+}
+.shot { position: relative; overflow: clip; border: 1px solid var(--ink); border-bottom: 0; }
+.shot .piece { display: none; }
+.eight span { padding-bottom: 0.12em; background: repeating-linear-gradient(90deg, light-dark(#b3124a, #ffe65a) 0 0.42em, transparent 0.42em 0.72em) 0 100% / 100% 0.1em no-repeat; }
+
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .waiting .changes:not(.seen) :is(.tag, .caught) { opacity: 0; }
+  .seen .tag { transform-origin: 50% -5rem; animation: swing 1.5s cubic-bezier(0.3, 0.6, 0.4, 1) backwards; }
+  .seen .tag .new { animation: sew 0.7s 0.65s steps(14) backwards; }
+  .seen .caught { animation: stamp 0.4s 0.75s cubic-bezier(0.2, 1.4, 0.5, 1) backwards; }
+
+  @keyframes swing {
+    0% { opacity: 0; translate: 0 -7rem; rotate: 9deg; }
+    25% { opacity: 1; translate: 0 0; rotate: -6deg; }
+    48% { rotate: 3.6deg; }
+    68% { rotate: -1.9deg; }
+    85% { rotate: 0.8deg; }
+  }
+  @keyframes sew { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes stamp { from { opacity: 0; scale: 1.5; rotate: -7deg; } }
+
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .thread {
+      display: block;
+      position: fixed;
+      z-index: 5;
+      inset: 0 0 auto;
+      height: 7px;
+      background: var(--night);
+      pointer-events: none;
+    }
+    .thread::before {
+      content: "";
+      position: absolute;
+      inset: 2px 0;
+      background: repeating-linear-gradient(90deg, var(--lemon) 0 14px, transparent 14px 22px);
+      animation: pull linear both;
+      animation-timeline: scroll(root);
+    }
+    @keyframes pull { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+    .eight { view-timeline: --eight; }
+    .eight span {
+      animation: stitch linear both;
+      animation-timeline: --eight;
+      animation-range: cover calc(18% + var(--n) * 4%) cover calc(24% + var(--n) * 4%);
+    }
+    @keyframes stitch { from { background-size: 0 0.1em; } to { background-size: 100% 0.1em; } }
+
+    .git figure { view-timeline: --graph; }
+    .draw, .pop, .show {
+      animation: draw linear both;
+      animation-timeline: --graph;
+      animation-range: cover calc(18% + var(--x) * 0.034%) cover calc(24% + var(--x) * 0.034%);
+    }
+    .draw { stroke-dasharray: 1; animation-range: cover calc(18% + var(--x) * 0.034%) cover calc(18% + var(--to) * 0.034%); }
+    .pop { transform-box: fill-box; transform-origin: center; animation-name: pop; }
+    .show { animation-name: show; }
+    .git .ride {
+      display: block;
+      offset-rotate: 0deg;
+      offset-anchor: 0 0;
+      transform-box: view-box;
+      transform-origin: 0 0;
+      animation: show linear both, ride linear both;
+      animation-timeline: --graph;
+      animation-range: cover calc(16% + var(--x) * 0.034%) cover calc(18% + var(--x) * 0.034%), cover calc(18% + var(--x) * 0.034%) cover calc(18% + var(--to) * 0.034%);
+    }
+    @keyframes ride { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+    @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+    @keyframes pop { from { scale: 0; } 70% { scale: 1.25; } to { scale: 1; } }
+    @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+
+    @media (min-width: 52.01rem) {
+      .shot { view-timeline: --shot; }
+      .shot .piece { display: block; position: absolute; inset: 0; background: url("board-light.png") 0 0 / 100% 100%; }
+      .shot .blank { background: #f4f5f2; clip-path: inset(18.4% 0 0 0); }
+      .shot .column {
+        clip-path: inset(18.4% calc(100% - var(--b)) 0 var(--a));
+        animation: arrive linear both;
+        animation-timeline: --shot;
+        animation-range: cover calc(16% + var(--n) * 5%) cover calc(30% + var(--n) * 5%);
+      }
+      @keyframes arrive { from { opacity: 0; translate: 0 45%; } to { opacity: 1; translate: 0 0; } }
+    }
+    @media (min-width: 52.01rem) and (prefers-color-scheme: dark) {
+      .shot .column { background-image: url("board-dark.png"); }
+      .shot .blank { background: #161816; }
+    }
+  }
+}
 </style>
 </head>
 <body>
+<div class="thread" aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="arrow" viewBox="0 0 20 20" overflow="visible"><path d="M1 1 7 18.5 10.3 10.8 18 7.4Z"/></symbol></svg>
 <header class="top">
   <nav aria-label="Main">
     <a href="#top">Sequin</a>
@@ -238,9 +498,13 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
       </div>
     </div>
   </div>
-  <canvas id="sequins" role="img" aria-label="A field of raspberry sequins. Some are turned over to their silver side and spell new access."></canvas>
+  <div class="field">
+    <canvas id="sequins" role="img" aria-label="A field of raspberry sequins. Some are turned over to their silver side and spell new access. As you scroll they turn again and spell approved."></canvas>
+    <div class="hand by-billing" aria-hidden="true"><svg><use href="#arrow"/></svg><span>billing</span></div>
+    <div class="hand by-you" aria-hidden="true"><svg><use href="#arrow"/></svg><span>you</span></div>
+  </div>
   <div class="caption">
-    <p>These sequins have two sides, and so does a code change. Brush them to turn them over.</p>
+    <p>These sequins have two sides, and so does a code change. Brush them, or click to send a ripple.</p>
     <button type="button" id="smooth">Smooth them back</button>
   </div>
 </header>
@@ -281,9 +545,10 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
             <p class="name">Daily sales report</p>
             <dl>
               <div><dt>Reads</dt><dd>the sales file</dd></div>
-              <div class=new><dt>Sends data to</dt><dd>hooks.example.com</dd></div>
+              <div class="new"><dt>Sends data to</dt><dd>hooks.example.com</dd></div>
               <div><dt>Anything else</dt><dd>blocked</dd></div>
             </dl>
+            <div class="hand by-billing" aria-hidden="true"><svg><use href="#arrow"/></svg><span>billing</span></div>
           </div>
         </div>
         <div class="verdict">
@@ -318,9 +583,11 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
         <div><dt>Nothing runs forever</dt><dd>By default a program stops after one minute, even if the agent made a mistake that would keep it going.</dd></div>
       </dl>
 
-      <p class="eight">Only eight things can ever be on a label: reading files, changing files, deleting files, fetching from a website, sending to a website, reading a setting, checking the time and picking a random number.</p>
+      <p class="eight">Only eight things can ever be on a label: <span style="--n:0">reading files</span>, <span style="--n:1">changing files</span>, <span style="--n:2">deleting files</span>, <span style="--n:3">fetching from a website</span>, <span style="--n:4">sending to a website</span>, <span style="--n:5">reading a setting</span>, <span style="--n:6">checking the time</span> and <span style="--n:7">picking a random number</span>.</p>
     </div>
   </section>
+
+  <canvas class="seam to-lemon" aria-hidden="true"></canvas>
 
   <section class="band git" id="git">
     <div class="inner">
@@ -333,20 +600,22 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
         <div class="scroll" tabindex="0">
           <svg viewBox="0 0 1100 330" role="img" aria-label="Two agents branch from main. The docs branch passes its checks and is merged by a person. The billing branch gains new access and stops before main until a person approves it.">
             <g fill="none" stroke="var(--ink)" stroke-width="2.5">
-              <path d="M60 165H1060"/>
-              <path d="M170 165C230 165 220 65 290 65H560C640 65 640 165 720 165"/>
-              <path d="M270 165C330 165 320 265 390 265H800"/>
-              <path d="M800 265C880 265 890 165 960 165" stroke-dasharray="3 9" stroke-linecap="round"/>
+              <path class="draw" pathLength="1" style="--x:60;--to:1060" d="M60 165H1060"/>
+              <path class="draw" pathLength="1" style="--x:170;--to:720" d="M170 165C230 165 220 65 290 65H560C640 65 640 165 720 165"/>
+              <path class="draw" pathLength="1" style="--x:270;--to:800" d="M270 165C330 165 320 265 390 265H800"/>
+              <path class="show" style="--x:830" d="M800 265C880 265 890 165 960 165" stroke-dasharray="3 9" stroke-linecap="round"/>
             </g>
-            <circle cx="60" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="60" cy="155" r="2" fill="var(--ink)"/><circle cx="170" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="170" cy="155" r="2" fill="var(--ink)"/><circle cx="270" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="270" cy="155" r="2" fill="var(--ink)"/><circle cx="330" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="330" cy="55" r="2" fill="var(--ink)"/><circle cx="430" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="430" cy="55" r="2" fill="var(--ink)"/><circle cx="530" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="530" cy="55" r="2" fill="var(--ink)"/><circle cx="430" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="430" cy="255" r="2" fill="var(--ink)"/><circle cx="530" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="530" cy="255" r="2" fill="var(--ink)"/><circle cx="630" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="630" cy="255" r="2" fill="var(--ink)"/><circle cx="720" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="720" cy="155" r="2" fill="var(--ink)"/>
-            <circle cx="800" cy="265" r="24" fill="#ffe65a" stroke="#2b0615" stroke-width="1.5"/><path d="M793 255v20M807 255v20" stroke="#2b0615" stroke-width="5"/>
+            <circle class="pop" style="--x:60" cx="60" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:60" cx="60" cy="155" r="2" fill="var(--ink)"/><circle class="pop" style="--x:170" cx="170" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:170" cx="170" cy="155" r="2" fill="var(--ink)"/><circle class="pop" style="--x:270" cx="270" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:270" cx="270" cy="155" r="2" fill="var(--ink)"/><circle class="pop" style="--x:330" cx="330" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:330" cx="330" cy="55" r="2" fill="var(--ink)"/><circle class="pop" style="--x:430" cx="430" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:430" cx="430" cy="55" r="2" fill="var(--ink)"/><circle class="pop" style="--x:530" cx="530" cy="65" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:530" cx="530" cy="55" r="2" fill="var(--ink)"/><circle class="pop" style="--x:430" cx="430" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:430" cx="430" cy="255" r="2" fill="var(--ink)"/><circle class="pop" style="--x:530" cx="530" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:530" cx="530" cy="255" r="2" fill="var(--ink)"/><circle class="pop" style="--x:630" cx="630" cy="265" r="17" fill="var(--field)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:630" cx="630" cy="255" r="2" fill="var(--ink)"/><circle class="pop" style="--x:720" cx="720" cy="165" r="17" fill="var(--page)" stroke="var(--ink)" stroke-width="1.5"/><circle class="pop" style="--x:720" cx="720" cy="155" r="2" fill="var(--ink)"/>
+            <circle class="pop" style="--x:800" cx="800" cy="265" r="24" fill="#ffe65a" stroke="#2b0615" stroke-width="1.5"/><path class="pop" style="--x:800" d="M793 255v20M807 255v20" stroke="#2b0615" stroke-width="5"/>
             <g fill="var(--ink)" font-size="19">
-              <text x="44" y="210">main</text>
-              <text x="312" y="30">agents/docs/task-1</text>
-              <text x="412" y="316">agents/billing/task-2</text>
-              <text x="748" y="140">merged by you</text>
-              <text x="838" y="292">new access: waits for you</text>
+              <text class="show" style="--x:44" x="44" y="210">main</text>
+              <text class="show" style="--x:312" x="312" y="30">agents/docs/task-1</text>
+              <text class="show" style="--x:412" x="412" y="316">agents/billing/task-2</text>
+              <text class="show" style="--x:748" x="748" y="140">merged by you</text>
+              <text class="show" style="--x:838" x="838" y="292">new access: waits for you</text>
             </g>
+            <g class="ride by-docs" style="--x:170;--to:560;offset-path:path('M170 165C230 165 220 65 290 65H560')"><path d="M0 0 8 24 12.5 13.2 23 8.8Z" fill="var(--who)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><rect x="15" y="19" width="52" height="27" rx="11" fill="var(--who)" stroke="#fff" stroke-width="1.5"/><text x="41.0" y="37.5" text-anchor="middle" font-size="16" fill="#fff">docs</text></g>
+            <g class="ride by-billing" style="--x:270;--to:690;offset-path:path('M270 165C330 165 320 265 390 265H690')"><path d="M0 0 8 24 12.5 13.2 23 8.8Z" fill="var(--who)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><rect x="15" y="19" width="64" height="27" rx="11" fill="var(--who)" stroke="#fff" stroke-width="1.5"/><text x="47.0" y="37.5" text-anchor="middle" font-size="16" fill="#fff">billing</text></g>
           </svg>
         </div>
       </figure>
@@ -363,6 +632,46 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     </div>
   </section>
 
+  <canvas class="seam to-field" aria-hidden="true"></canvas>
+
+  <section class="story" id="story" data-step="5">
+    <div class="pin">
+      <div class="telling">
+        <h2>Follow two agents from start to merge</h2>
+        <div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <ol>
+          <li><strong>You start two agents</strong> Each gets its own copy of the code and its own branch.</li>
+          <li><strong>They talk to each other</strong> Billing tells docs what it changed, so docs can link to it.</li>
+          <li><strong>Both stop before main</strong> Docs is ready to review. Billing wants to send data somewhere new, and that needs your yes.</li>
+          <li><strong>You decide</strong> You merge docs. Then you read the new line on billing’s label and approve it.</li>
+          <li><strong>Both are merged</strong> The work is on main, and nothing got there without you.</li>
+        </ol>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="lane"><b>Working</b></div>
+        <div class="lane"><b>Waits for you</b></div>
+        <div class="lane"><b>Merged</b></div>
+        <div class="card billing">
+          <b>Send the sales report</b>
+          <p class="branch">agents/billing/task-2</p>
+          <p class="fresh">New: sends data to hooks.example.com</p>
+          <span class="ask">Approve</span>
+          <span class="stamp">approved</span>
+          <div class="hand by-billing" aria-hidden="true"><svg><use href="#arrow"/></svg><span>billing<q>I added a discount. Please link to it.</q></span></div>
+        </div>
+        <div class="card docs">
+          <b>Rewrite the pricing page</b>
+          <p class="branch">agents/docs/task-1</p>
+          <p class="passed">Tests passed</p>
+          <div class="hand by-docs" aria-hidden="true"><svg><use href="#arrow"/></svg><span>docs</span></div>
+        </div>
+        <div class="hand by-you" aria-hidden="true"><svg><use href="#arrow"/></svg><span>you</span></div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="seam to-pink" aria-hidden="true"></canvas>
+
   <section class="band board" id="board">
     <div class="inner">
       <h2>The board: run agents in parallel and answer them in one place</h2>
@@ -375,10 +684,18 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
       </div>
       <figure>
         <figcaption>The real board, with sample tasks.</figcaption>
+        <div class="shot">
         <picture>
           <source srcset="board-dark.png" media="(prefers-color-scheme: dark)">
           <img src="board-light.png" width="2560" height="1280" alt="The Sequin board with a message bar and columns named Needs you, To do, Working, Ready to review and Merged. One card lists new access to reports and hooks.example.com. It also picked up a message posted for any agent. Two cards show a message from the billing agent to the docs agent, and one task was handed over.">
         </picture>
+        <div class="piece blank"></div>
+        <div class="piece column" style="--n:0;--a:0%;--b:27%"></div>
+        <div class="piece column" style="--n:1;--a:27%;--b:45.1%"></div>
+        <div class="piece column" style="--n:2;--a:45.1%;--b:63.2%"></div>
+        <div class="piece column" style="--n:3;--a:63.2%;--b:81.3%"></div>
+        <div class="piece column" style="--n:4;--a:81.3%;--b:100%"></div>
+        </div>
       </figure>
     </div>
   </section>
@@ -410,6 +727,8 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     </div>
   </section>
 
+  <canvas class="seam to-page" aria-hidden="true"></canvas>
+
   <section class="band start" id="start">
     <div class="inner">
       <div>
@@ -433,6 +752,7 @@ cargo build --release
   </section>
 </main>
 
+<canvas id="finale" role="img" aria-label="A second field of sequins that turn over to spell sequin."></canvas>
 <footer class="band">
   <div class="inner">
     <p>Sequin</p>
@@ -444,137 +764,351 @@ cargo build --release
 
 <script>
 {
-  const canvas = document.getElementById("sequins");
-  const pen = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const front = ["#8f0b39", "#a80f45", "#bd1650", "#d02a62", "#e4517f"];
   const back = ["#cdbcc5", "#ded0d7", "#ece2e7", "#f8f2f5", "#ffffff"];
-  let discs = [];
-  let gap = 10;
-  let columns = 0;
-  let width = 0;
-  let height = 0;
-  let last = null;
-  let running = false;
-
+  const limit = (value) => Math.max(0, Math.min(1, value));
   const noise = (x, y) => {
     const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
     return value - Math.floor(value);
   };
+  const watchers = [];
+  const visible = new IntersectionObserver((entries) => {
+    for (const entry of entries) entry.target.shown = entry.isIntersecting;
+    for (const watcher of watchers) watcher();
+  }, { rootMargin: "80px" });
 
-  const lettering = (rows) => {
-    const sheet = document.createElement("canvas");
-    sheet.width = columns;
-    sheet.height = rows;
-    const ink = sheet.getContext("2d", { willReadFrequently: true });
-    const lines = width < 620 ? ["new", "access"] : ["new access"];
-    let size = 200;
-    ink.font = `700 ${size}px "Familjen Grotesk", sans-serif`;
-    const widest = Math.max(...lines.map((line) => ink.measureText(line).width));
-    size = Math.min((size * columns * 0.86) / widest, (rows * 0.98) / lines.length);
-    ink.font = `700 ${size}px "Familjen Grotesk", sans-serif`;
-    ink.textAlign = "center";
-    ink.textBaseline = "middle";
-    lines.forEach((line, index) => {
-      ink.fillText(line, columns / 2, rows / 2 + (index - (lines.length - 1) / 2) * size * 0.84 - size * 0.04);
-    });
-    return ink.getImageData(0, 0, columns, rows).data;
-  };
+  if (!still.matches) document.documentElement.classList.add("waiting");
 
-  const build = () => {
+  const fit = (canvas, pen) => {
     const box = canvas.getBoundingClientRect();
     const scale = Math.min(devicePixelRatio || 1, 2);
-    width = box.width;
-    height = box.height;
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
+    canvas.width = Math.round(box.width * scale);
+    canvas.height = Math.round(box.height * scale);
     pen.setTransform(scale, 0, 0, scale, 0, 0);
-    gap = Math.max(5.5, Math.min(11, width / 116));
-    columns = Math.ceil(width / gap) + 1;
-    const rows = Math.ceil(height / (gap * 0.86)) + 1;
-    const letters = lettering(rows);
-    discs = [];
-    for (let row = rows - 1; row >= 0; row--) {
-      for (let column = 0; column < columns; column++) {
-        const turned = letters[(row * columns + column) * 4 + 3] > 120 ? 1 : 0;
-        const wave = Math.sin(column * 0.09 + row * 0.16) * 0.9 + Math.sin(column * 0.031 - row * 0.07) * 0.9;
-        const tone = Math.max(0, Math.min(4, Math.round(1.7 + wave + noise(column, row) * 1.5 - 0.6)));
-        discs.push({
-          x: column * gap + (row % 2 ? gap / 2 : 0),
-          y: row * gap * 0.86,
-          tone,
-          home: turned,
-          goal: turned,
-          turn: turned,
-        });
-      }
-    }
-    draw();
+    return box;
   };
 
-  const draw = () => {
-    pen.fillStyle = "#5e0726";
-    pen.fillRect(0, 0, width, height);
-    const radius = gap * 0.62;
-    for (const disc of discs) {
-      const squash = Math.max(0.12, Math.abs(Math.cos(disc.turn * Math.PI)));
-      pen.fillStyle = "rgb(50 0 18 / 0.45)";
-      pen.beginPath();
-      pen.ellipse(disc.x, disc.y + gap * 0.13, radius, radius * squash, 0, 0, 7);
-      pen.fill();
-      pen.fillStyle = (disc.turn > 0.5 ? back : front)[disc.tone];
-      pen.beginPath();
-      pen.ellipse(disc.x, disc.y, radius, radius * squash, 0, 0, 7);
-      pen.fill();
-      if (disc.tone > 2) {
-        pen.fillStyle = disc.turn > 0.5 ? "#ffffff" : "rgb(255 205 220 / 0.6)";
-        pen.beginPath();
-        pen.ellipse(disc.x - radius * 0.28, disc.y - radius * 0.3 * squash, radius * 0.24, radius * 0.16 * squash, -0.6, 0, 7);
-        pen.fill();
-      }
-      pen.fillStyle = "rgb(60 0 22 / 0.55)";
-      pen.fillRect(disc.x - 0.5, disc.y - radius * 0.62 * squash, 1.1, 1.1);
-    }
-  };
+  const sequins = (canvas, first, second, position, writer, reader) => {
+    const pen = canvas.getContext("2d");
+    let discs = [];
+    let gap = 10;
+    let columns = 0;
+    let width = 0;
+    let height = 0;
+    let last = null;
+    let light = null;
+    let glow = 0;
+    let running = false;
+    let progress = 0;
+    let begun = still.matches;
+    let lap = 99;
 
-  const settle = () => {
-    let moving = false;
-    for (const disc of discs) {
-      if (disc.turn === disc.goal) continue;
-      const step = disc.goal > disc.turn ? 0.12 : -0.12;
-      disc.turn = still.matches || Math.abs(disc.goal - disc.turn) <= 0.12 ? disc.goal : disc.turn + step;
-      moving = true;
-    }
-    draw();
-    running = moving;
-    if (moving) requestAnimationFrame(settle);
-  };
+    const lead = (hand, front, active) => {
+      if (!hand) return;
+      hand.classList.toggle("on", active);
+      if (!active) return;
+      const across = Math.min(1, front / 0.9) * width;
+      hand.style.translate = `${across}px ${height * (0.5 + Math.sin(front * 26) * 0.17)}px`;
+    };
 
-  const wake = () => {
-    if (running) return;
-    running = true;
-    requestAnimationFrame(settle);
-  };
+    const lettering = (rows, lines) => {
+      const sheet = document.createElement("canvas");
+      sheet.width = columns;
+      sheet.height = rows;
+      const ink = sheet.getContext("2d", { willReadFrequently: true });
+      let size = 200;
+      ink.font = `700 ${size}px "Familjen Grotesk", sans-serif`;
+      const widest = Math.max(1, ...lines.map((line) => ink.measureText(line).width));
+      size = Math.min((size * columns * 0.86) / widest, (rows * 0.98) / lines.length);
+      ink.font = `700 ${size}px "Familjen Grotesk", sans-serif`;
+      ink.textAlign = "center";
+      ink.textBaseline = "middle";
+      lines.forEach((line, index) => {
+        ink.fillText(line, columns / 2, rows / 2 + (index - (lines.length - 1) / 2) * size * 0.84 - size * 0.04);
+      });
+      return ink.getImageData(0, 0, columns, rows).data;
+    };
 
-  canvas.addEventListener("pointermove", (event) => {
-    const box = canvas.getBoundingClientRect();
-    const point = { x: event.clientX - box.left, y: event.clientY - box.top };
-    if (last && Math.hypot(point.x - last.x, point.y - last.y) > 1) {
-      const goal = point.x >= last.x ? 1 : 0;
-      const reach = gap * 2.6;
+    const side = (disc) => (progress > disc.order ? disc.next : disc.home);
+
+    const draw = () => {
+      pen.fillStyle = "#5e0726";
+      pen.fillRect(0, 0, width, height);
+      const radius = gap * 0.62;
+      const shift = still.matches ? 0 : scrollY * 0.006;
       for (const disc of discs) {
-        if (Math.hypot(disc.x - point.x, disc.y - point.y) < reach) disc.goal = goal;
+        const squash = Math.max(0.12, Math.abs(Math.cos(disc.turn * Math.PI)));
+        const wave = Math.sin(disc.wave + shift) * 0.9 + Math.sin(disc.ripple - shift * 0.7) * 0.9;
+        const near = glow > 0 && light ? Math.max(0, 1 - Math.hypot(disc.x - light.x, disc.y - light.y) / 190) * 2.6 * glow : 0;
+        const tone = Math.max(0, Math.min(4, Math.round(1.1 + wave + disc.grain + near)));
+        pen.fillStyle = "rgb(50 0 18 / 0.45)";
+        pen.beginPath();
+        pen.ellipse(disc.x, disc.y + gap * 0.13, radius, radius * squash, 0, 0, 7);
+        pen.fill();
+        pen.fillStyle = (disc.turn > 0.5 ? back : front)[tone];
+        pen.beginPath();
+        pen.ellipse(disc.x, disc.y, radius, radius * squash, 0, 0, 7);
+        pen.fill();
+        if (tone > 2) {
+          pen.fillStyle = disc.turn > 0.5 ? "#ffffff" : "rgb(255 205 220 / 0.6)";
+          pen.beginPath();
+          pen.ellipse(disc.x - radius * 0.28, disc.y - radius * 0.3 * squash, radius * 0.24, radius * 0.16 * squash, -0.6, 0, 7);
+          pen.fill();
+        }
+        pen.fillStyle = "rgb(60 0 22 / 0.55)";
+        pen.fillRect(disc.x - 0.5, disc.y - radius * 0.62 * squash, 1.1, 1.1);
+      }
+    };
+
+    const settle = () => {
+      let moving = false;
+      for (const disc of discs) {
+        if (disc.turn === disc.goal) continue;
+        moving = true;
+        if (disc.hold > 0) {
+          disc.hold -= 1;
+          continue;
+        }
+        const step = disc.goal > disc.turn ? 0.12 : -0.12;
+        disc.turn = still.matches || Math.abs(disc.goal - disc.turn) <= 0.12 ? disc.goal : disc.turn + step;
+      }
+      if (lap < 99) {
+        lap += 1;
+        lead(writer, lap / 60, lap < 62 && progress === 0);
+        moving = true;
+      }
+      const wanted = last ? 1 : 0;
+      if (glow !== wanted) {
+        glow = Math.abs(wanted - glow) < 0.08 ? wanted : glow + (wanted - glow) * 0.14;
+        moving = true;
+      }
+      draw();
+      running = moving;
+      if (moving) requestAnimationFrame(settle);
+    };
+
+    const wake = () => {
+      if (running) return;
+      running = true;
+      requestAnimationFrame(settle);
+    };
+
+    const build = () => {
+      const box = fit(canvas, pen);
+      width = box.width;
+      height = box.height;
+      gap = Math.max(5.5, Math.min(11, width / 116));
+      columns = Math.ceil(width / gap) + 1;
+      const rows = Math.ceil(height / (gap * 0.86)) + 1;
+      const start = lettering(rows, first(width));
+      const end = lettering(rows, second(width));
+      progress = position(canvas);
+      discs = [];
+      for (let row = rows - 1; row >= 0; row--) {
+        for (let column = 0; column < columns; column++) {
+          const spot = (row * columns + column) * 4 + 3;
+          const disc = {
+            x: column * gap + (row % 2 ? gap / 2 : 0),
+            y: row * gap * 0.86,
+            wave: column * 0.09 + row * 0.16,
+            ripple: column * 0.031 - row * 0.07,
+            grain: noise(column, row) * 1.5,
+            order: (column / columns) * 0.82 + noise(row, column) * 0.16,
+            home: start[spot] > 120 ? 1 : 0,
+            next: end[spot] > 120 ? 1 : 0,
+            hold: 0,
+          };
+          disc.goal = begun ? side(disc) : 0;
+          disc.turn = disc.goal;
+          discs.push(disc);
+        }
+      }
+      draw();
+    };
+
+    const begin = () => {
+      if (begun) return;
+      begun = true;
+      build();
+      if (progress > 0) return;
+      lap = 0;
+      for (const disc of discs) {
+        disc.turn = 0;
+        disc.hold = Math.round(disc.order * 60);
       }
       wake();
-    }
-    last = point;
-  });
-  canvas.addEventListener("pointerleave", () => { last = null; });
+    };
 
-  document.getElementById("smooth").addEventListener("click", () => {
-    for (const disc of discs) disc.goal = disc.home;
-    wake();
-  });
+    canvas.addEventListener("pointermove", (event) => {
+      const box = canvas.getBoundingClientRect();
+      const point = { x: event.clientX - box.left, y: event.clientY - box.top };
+      if (last && Math.hypot(point.x - last.x, point.y - last.y) > 1) {
+        const goal = point.x >= last.x ? 1 : 0;
+        const reach = gap * 2.6;
+        for (const disc of discs) {
+          if (Math.hypot(disc.x - point.x, disc.y - point.y) < reach) {
+            disc.goal = goal;
+            disc.hold = 0;
+          }
+        }
+      }
+      last = point;
+      light = point;
+      wake();
+    });
+    canvas.addEventListener("pointerleave", () => {
+      last = null;
+      wake();
+    });
+    canvas.addEventListener("click", (event) => {
+      const box = canvas.getBoundingClientRect();
+      const reach = Math.max(120, width * 0.14);
+      for (const disc of discs) {
+        const distance = Math.hypot(disc.x - event.clientX + box.left, disc.y - event.clientY + box.top);
+        if (distance > reach) continue;
+        disc.goal = disc.goal ? 0 : 1;
+        disc.hold = Math.round(distance / 8);
+      }
+      wake();
+    });
+
+    watchers.push(() => {
+      if (!canvas.shown) return;
+      const now = position(canvas);
+      const low = Math.min(now, progress);
+      const high = Math.max(now, progress);
+      progress = now;
+      lead(reader, now, now > 0.01 && now < 0.99);
+      if (begun && low !== high) {
+        for (const disc of discs) {
+          if (disc.order < low || disc.order >= high) continue;
+          disc.goal = side(disc);
+          disc.hold = 0;
+        }
+      }
+      wake();
+    });
+    visible.observe(canvas);
+    new ResizeObserver(() => {
+      const box = canvas.getBoundingClientRect();
+      if (box.width !== width || box.height !== height) build();
+    }).observe(canvas);
+    build();
+    document.fonts.load('700 40px "Familjen Grotesk"').then(() => (begun ? build() : begin()), begin);
+    setTimeout(begin, 1500);
+
+    return () => {
+      for (const disc of discs) disc.goal = side(disc);
+      wake();
+    };
+  };
+
+  const smooth = sequins(
+    document.getElementById("sequins"),
+    (width) => (width < 620 ? ["new", "access"] : ["new access"]),
+    () => ["approved"],
+    (canvas) => {
+      if (still.matches) return 0;
+      const end = Math.max(150, (canvas.getBoundingClientRect().top + scrollY) * 0.9);
+      return limit((scrollY - 30) / (end - 30));
+    },
+    document.querySelector(".field .by-billing"),
+    document.querySelector(".field .by-you"),
+  );
+  document.getElementById("smooth").addEventListener("click", smooth);
+
+  sequins(
+    document.getElementById("finale"),
+    () => [""],
+    () => ["sequin"],
+    (canvas) => {
+      if (still.matches) return 1;
+      const box = canvas.getBoundingClientRect();
+      return limit((innerHeight - box.top - box.height * 0.3) / (box.height * 0.7));
+    },
+  );
+
+  const seam = (canvas) => {
+    const pen = canvas.getContext("2d");
+    let shown = -1;
+    const draw = (progress) => {
+      shown = progress;
+      const { width, height } = fit(canvas, pen);
+      const style = getComputedStyle(canvas);
+      const from = style.backgroundColor;
+      const into = style.color;
+      const gap = Math.max(13, Math.min(22, width / 62));
+      const rows = Math.ceil(height / (gap * 0.8)) + 1;
+      pen.fillStyle = into;
+      pen.fillRect(0, 0, width, height);
+      for (let row = rows - 1; row >= 0; row--) {
+        for (let column = 0; column * gap <= width + gap; column++) {
+          const grain = noise(column, row);
+          const order = (1 - row / rows) * 0.5 + grain * 0.22 + (Math.sin(column * 0.16) + 1) * 0.06;
+          const turn = limit((progress - order) / 0.16);
+          const squash = Math.max(0.06, Math.abs(Math.cos(turn * Math.PI)));
+          const x = column * gap + (row % 2 ? gap / 2 : 0);
+          const y = row * gap * 0.8;
+          pen.beginPath();
+          pen.ellipse(x, y, gap * 0.64, gap * 0.64 * squash, 0, 0, 7);
+          pen.fillStyle = turn > 0.5 ? into : from;
+          pen.fill();
+          const relief = Math.sin(turn * Math.PI);
+          if (relief > 0.02) {
+            pen.fillStyle = `rgb(43 6 21 / ${(relief * (0.03 + grain * 0.13)).toFixed(3)})`;
+            pen.fill();
+          }
+        }
+      }
+    };
+    const update = () => {
+      const box = canvas.getBoundingClientRect();
+      if (box.top > innerHeight + 200 || box.bottom < -200) return;
+      const progress = limit((innerHeight - box.top) / (innerHeight * 0.72));
+      if (progress !== shown) draw(progress);
+    };
+    watchers.push(update);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw(shown));
+    new ResizeObserver(() => draw(Math.max(0, shown))).observe(canvas);
+    update();
+  };
+
+  const story = document.getElementById("story");
+
+  if (!still.matches) {
+    for (const canvas of document.querySelectorAll(".seam")) seam(canvas);
+
+    const tell = () => {
+      const box = story.getBoundingClientRect();
+      const step = String(1 + Math.min(4, Math.floor(limit(-box.top / (box.height - innerHeight)) * 5)));
+      if (story.dataset.step === step) return;
+      story.dataset.way = Number(step) === Number(story.dataset.step) + 1 ? "on" : "jump";
+      story.dataset.step = step;
+    };
+    watchers.push(tell);
+    tell();
+
+    const seeing = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.closest(".changes").classList.add("seen");
+        seeing.unobserve(entry.target);
+      }
+    }, { threshold: 0.3 });
+    for (const target of document.querySelectorAll(".case")) seeing.observe(target);
+
+  }
+
+  let queued = false;
+  addEventListener("scroll", () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      for (const watcher of watchers) watcher();
+    });
+  }, { passive: true });
 
   let timer;
   document.getElementById("copy").addEventListener("click", async () => {
@@ -588,14 +1122,6 @@ cargo build --release
     }
     timer = setTimeout(() => { status.textContent = ""; }, 2500);
   });
-
-  const resizing = new ResizeObserver(() => {
-    const box = canvas.getBoundingClientRect();
-    if (box.width !== width || box.height !== height) build();
-  });
-  resizing.observe(canvas);
-  build();
-  document.fonts.load('700 40px "Familjen Grotesk"').then(build, () => {});
 }
 </script>
 </body>
