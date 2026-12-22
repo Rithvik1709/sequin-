@@ -9,7 +9,9 @@ Sequin limits and shows what agent-written code can reach. It does not make that
 - **Pushed code** is only run for its tests, with no permissions, inside an operating system sandbox without network access. With no sandbox available, the tests are reported as not run and the merge is blocked.
 - **New permissions** need a person's approval. Approval covers one exact commit, so a later push needs a new one.
 - **Agent tokens** work for one repository and one branch, and end with the run.
-- **Agents can only reach teammates in the same repository.** Each run may send 20 messages and hand over 3 tasks. Messages can restart a finished agent 3 times, then a person has to. A person starts every handed-over task.
+- **Agents can only reach teammates in the same repository.** A change to a shared Sequin file also rechecks every program that imports it, so new access or a break there blocks the merge.
+
+Each run may send 20 messages and hand over 3 tasks. Messages can restart a finished agent 3 times, then a person has to. A person starts every handed-over task.
 - **`main`** accepts one first push. After that it changes only by merging on the board.
 - **The host** listens on this computer only.
 

@@ -8,7 +8,7 @@ pub struct Lead {
     pub gap: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub items: Vec<Item>,
     pub trailing_comments: Vec<String>,
@@ -23,10 +23,18 @@ pub struct Item {
 
 #[derive(Clone, Debug)]
 pub enum ItemKind {
+    Import(Import),
     Function(Rc<Function>),
     Record(Record),
     Enum(Enum),
     Test(Test),
+}
+
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub names: Vec<(String, Span)>,
+    pub path: String,
+    pub path_span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +273,32 @@ impl BinaryOp {
     }
 }
 
+impl ItemKind {
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Function(function) => Some(&function.name),
+            Self::Record(record) => Some(&record.name),
+            Self::Enum(declared) => Some(&declared.name),
+            Self::Import(_) | Self::Test(_) => None,
+        }
+    }
+}
+
 impl Program {
+    pub fn imports(&self) -> impl Iterator<Item = &Import> {
+        self.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Import(import) => Some(import),
+            _ => None,
+        })
+    }
+
+    pub fn shared(&self, name: &str) -> Option<&ItemKind> {
+        self.items
+            .iter()
+            .map(|item| &item.kind)
+            .find(|kind| name != "main" && kind.name() == Some(name))
+    }
+
     pub fn functions(&self) -> impl Iterator<Item = &Rc<Function>> {
         self.items.iter().filter_map(|item| match &item.kind {
             ItemKind::Function(function) => Some(function),

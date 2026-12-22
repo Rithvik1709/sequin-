@@ -9,6 +9,8 @@ pub struct Span {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub code: &'static str,
     pub message: String,
     #[serde(flatten)]
@@ -22,12 +24,18 @@ pub struct Diagnostic {
 impl Diagnostic {
     pub fn new(code: &'static str, span: Span, message: impl Into<String>) -> Self {
         Self {
+            file: None,
             code,
             message: message.into(),
             span,
             fix: None,
             options: Vec::new(),
         }
+    }
+
+    pub fn within(mut self, file: Option<&String>) -> Self {
+        self.file = file.cloned();
+        self
     }
 
     pub fn fix(mut self, fix: impl Into<String>) -> Self {
@@ -43,6 +51,9 @@ impl Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "{file}:")?;
+        }
         write!(
             f,
             "{}:{} {} {}",

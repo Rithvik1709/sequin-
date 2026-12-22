@@ -3,6 +3,7 @@ use crate::capability::{Capabilities, covered, list};
 use crate::checker::MODULES;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::gateway::{Gateway, Refusal};
+use crate::project::{Project, Scope};
 use crate::value::{FunctionValue, RecordValue, Value, VariantValue};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -52,12 +53,13 @@ type Step<T> = Result<T, Flow>;
 struct Frame {
     values: Vec<(String, Value)>,
     uses: Rc<Capabilities>,
+    file: usize,
 }
 
 pub struct Interpreter<'a> {
-    functions: HashMap<&'a str, (&'a Function, Rc<Capabilities>)>,
-    records: HashMap<&'a str, &'a Record>,
-    enums: HashMap<&'a str, &'a Enum>,
+    project: &'a Project,
+    scopes: Vec<Scope<'a>>,
+    uses: HashMap<*const Function, Rc<Capabilities>>,
     gateway: Gateway,
     output: &'a mut dyn Write,
     steps_left: u64,
@@ -68,44 +70,31 @@ pub struct Interpreter<'a> {
 
 impl<'a> Interpreter<'a> {
     pub fn new(
-        program: &'a Program,
+        project: &'a Project,
         gateway: Gateway,
         budget: Budget,
         output: &'a mut dyn Write,
     ) -> Self {
-        let mut interpreter = Self {
-            functions: HashMap::new(),
-            records: HashMap::new(),
-            enums: HashMap::new(),
+        Self {
+            project,
+            scopes: project.scopes(),
+            uses: project
+                .files
+                .iter()
+                .flat_map(|file| file.program.functions())
+                .map(|function| (Rc::as_ptr(function), Rc::new(function.uses.clone())))
+                .collect(),
             gateway,
             output,
             steps_left: budget.steps,
             limit: budget.steps,
             deadline: Instant::now() + budget.time,
             depth: 0,
-        };
-        for item in &program.items {
-            match &item.kind {
-                ItemKind::Function(function) => {
-                    interpreter.functions.insert(
-                        &function.name,
-                        (function.as_ref(), Rc::new(function.uses.clone())),
-                    );
-                }
-                ItemKind::Record(record) => {
-                    interpreter.records.insert(&record.name, record);
-                }
-                ItemKind::Enum(declared) => {
-                    interpreter.enums.insert(&declared.name, declared);
-                }
-                ItemKind::Test(_) => {}
-            }
         }
-        interpreter
     }
 
     pub fn run_main(&mut self, arguments: Vec<String>) -> Result<Result<(), String>, Box<Fault>> {
-        let Some((main, _)) = self.functions.get("main").cloned() else {
+        let Some((_, main)) = self.scopes[0].functions.get("main").copied() else {
             return Err(Box::new(Fault {
                 kind: FaultKind::Program,
                 detail: Diagnostic::new(
@@ -144,8 +133,8 @@ impl<'a> Interpreter<'a> {
             )]
         };
         let result = self
-            .call_named("main", arguments, Span::default())
-            .map_err(into_fault)?;
+            .call_named(0, "main", arguments, Span::default())
+            .map_err(|flow| self.locate(flow))?;
         Ok(match result.as_variant() {
             Some(("Err", Some(message))) => Err(message.to_string()),
             _ => Ok(()),
@@ -156,11 +145,20 @@ impl<'a> Interpreter<'a> {
         let mut frame = Frame {
             values: Vec::new(),
             uses: Rc::default(),
+            file: 0,
         };
         match self.block(&test.body, &mut frame) {
             Ok(_) | Err(Flow::Return(_)) => Ok(()),
-            Err(flow) => Err(into_fault(flow)),
+            Err(flow) => Err(self.locate(flow)),
         }
+    }
+
+    fn locate(&self, flow: Flow) -> Box<Fault> {
+        let mut fault = into_fault(flow);
+        if fault.detail.file.as_ref() == Some(&self.project.files[0].path) {
+            fault.detail.file = None;
+        }
+        fault
     }
 
     fn charge(&mut self, steps: u64, span: Span) -> Step<()> {
@@ -199,15 +197,30 @@ impl<'a> Interpreter<'a> {
         Ok(Value::list(items))
     }
 
-    fn call_named(&mut self, name: &str, arguments: Vec<Value>, span: Span) -> Step<Value> {
-        let (function, uses) = self.functions[name].clone();
+    fn call_named(
+        &mut self,
+        file: usize,
+        name: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Step<Value> {
+        let (home, function) = self.scopes[file].functions[name];
+        let uses = Rc::clone(&self.uses[&Rc::as_ptr(function)]);
         let values = function
             .params
             .iter()
             .map(|param| param.name.clone())
             .zip(arguments)
             .collect();
-        let result = self.enter(&function.body, Frame { values, uses }, span)?;
+        let result = self.enter(
+            &function.body,
+            Frame {
+                values,
+                uses,
+                file: home,
+            },
+            span,
+        )?;
         Ok(if function.result.is_some() {
             result
         } else {
@@ -232,6 +245,12 @@ impl<'a> Interpreter<'a> {
         self.depth -= 1;
         match result {
             Err(Flow::Return(value)) => Ok(value),
+            Err(Flow::Fault(mut fault)) => {
+                if fault.detail.file.is_none() {
+                    fault.detail.file = Some(self.project.files[frame.file].path.clone());
+                }
+                Err(Flow::Fault(fault))
+            }
             other => other,
         }
     }
@@ -241,8 +260,9 @@ impl<'a> Interpreter<'a> {
             return Err(internal(span));
         };
         match function.as_ref() {
-            FunctionValue::Named(name) => self.call_named(name, arguments, span),
+            FunctionValue::Named(file, name) => self.call_named(*file, name, arguments, span),
             FunctionValue::Closure {
+                file,
                 lambda,
                 captured,
                 uses,
@@ -258,6 +278,7 @@ impl<'a> Interpreter<'a> {
                 let frame = Frame {
                     values,
                     uses: Rc::clone(uses),
+                    file: *file,
                 };
                 self.enter(&lambda.body, frame, span)
             }
@@ -470,6 +491,7 @@ impl<'a> Interpreter<'a> {
                 return Err(internal(span));
             }
             ExprKind::Lambda(lambda) => Value::Function(Rc::new(FunctionValue::Closure {
+                file: frame.file,
                 lambda: Rc::clone(lambda),
                 captured: frame.values.clone(),
                 uses: Rc::clone(&frame.uses),
@@ -479,7 +501,8 @@ impl<'a> Interpreter<'a> {
     }
 
     fn is_enum(&self, name: &str, frame: &Frame) -> bool {
-        self.enums.contains_key(name) && !frame.values.iter().any(|(found, _)| found == name)
+        self.scopes[frame.file].enums.contains_key(name)
+            && !frame.values.iter().any(|(found, _)| found == name)
     }
 
     fn name(&self, name: &str, frame: &Frame, span: Span) -> Step<Value> {
@@ -489,8 +512,9 @@ impl<'a> Interpreter<'a> {
         if name == "None" {
             return Ok(Value::option(None));
         }
-        if self.functions.contains_key(name) {
+        if self.scopes[frame.file].functions.contains_key(name) {
             return Ok(Value::Function(Rc::new(FunctionValue::Named(
+                frame.file,
                 name.to_owned(),
             ))));
         }
@@ -557,7 +581,7 @@ impl<'a> Interpreter<'a> {
         match &callee.kind {
             ExprKind::Name(name) if !is_local(name, frame) => {
                 let values = self.values(arguments, frame)?;
-                if let Some(record) = self.records.get(name.as_str()) {
+                if let Some((_, record)) = self.scopes[frame.file].records.get(name.as_str()) {
                     let mut given: BTreeMap<_, _> = arguments
                         .iter()
                         .filter_map(|argument| argument.name.as_deref())
@@ -584,7 +608,7 @@ impl<'a> Interpreter<'a> {
                         Ok(Value::Unit)
                     }
                     "Some" | "Ok" | "Err" => Ok(Value::variant(name, values.into_iter().next())),
-                    _ => self.call_named(name, values, span),
+                    _ => self.call_named(frame.file, name, values, span),
                 }
             }
             ExprKind::Field(object, member) => {

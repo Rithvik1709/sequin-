@@ -1,0 +1,31 @@
+record Item {
+    name: Text
+    count: Int
+}
+
+enum Level {
+    Empty
+    Low(Int)
+    Fine
+}
+
+fn parse_item(line: Text) -> Result<Item, Text> {
+    let parts = line.split(",")
+    let name = parts.get(0).ok_or("missing name")?
+    let count = parts.get(1).ok_or(f"no stock for {name}")?
+    Ok(Item(name: name, count: count.trim().parse_int().ok_or(f"not a number: {count}")?))
+}
+
+fn level(item: Item) -> Level {
+    if item.count == 0 {
+        Level.Empty
+    } else if item.count < 5 {
+        Level.Low(item.count)
+    } else {
+        Level.Fine
+    }
+}
+
+test "names the bad value" {
+    expect parse_item("tea,lots") == Err("not a number: lots")
+}

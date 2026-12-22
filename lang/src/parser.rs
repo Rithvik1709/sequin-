@@ -188,6 +188,17 @@ impl Parser {
             }
             let span = self.span();
             let kind = self.item()?;
+            if matches!(kind, ItemKind::Import(_))
+                && items
+                    .iter()
+                    .any(|item: &Item| !matches!(item.kind, ItemKind::Import(_)))
+            {
+                return Err(Diagnostic::new(
+                    "S105",
+                    span,
+                    "imports go at the top of the file, before anything else",
+                ));
+            }
             self.end_of_statement()?;
             items.push(Item { lead, span, kind });
         }
@@ -195,6 +206,10 @@ impl Parser {
 
     fn item(&mut self) -> Parsed<ItemKind> {
         match self.kind() {
+            TokenKind::Keyword("import") => {
+                self.advance();
+                self.import()
+            }
             TokenKind::Keyword("fn") => {
                 self.advance();
                 self.function()
@@ -219,8 +234,52 @@ impl Parser {
             }
             _ => Err(self
                 .unexpected("a declaration")
-                .options(["fn", "record", "enum", "test"])),
+                .options(["import", "fn", "record", "enum", "test"])),
         }
+    }
+
+    fn import(&mut self) -> Parsed<ItemKind> {
+        let shape = "write `import { name } from \"file.sqn\"`";
+        if !self.eat_symbol("{") {
+            return Err(self.unexpected("`{` and the names to import").fix(shape));
+        }
+        let mut names: Vec<(String, Span)> = Vec::new();
+        loop {
+            self.skip_newlines();
+            if !names.is_empty() && self.eat_symbol("}") {
+                break;
+            }
+            let span = self.span();
+            let name = self.name("a name to import")?;
+            if names.iter().any(|(known, _)| *known == name) {
+                return Err(Diagnostic::new(
+                    "S102",
+                    span,
+                    format!("`{name}` appears twice"),
+                ));
+            }
+            names.push((name, span));
+            if !self.eat_symbol(",")
+                && !self.at_symbol("}")
+                && !matches!(self.kind(), TokenKind::Newline { .. })
+            {
+                return Err(self.unexpected("`,` or `}`").fix(shape));
+            }
+        }
+        if !matches!(self.kind(), TokenKind::Name(word) if word == "from") {
+            return Err(self.unexpected("`from`").fix(shape));
+        }
+        self.advance();
+        let path_span = self.span();
+        let TokenKind::Text(path) = self.kind().clone() else {
+            return Err(self.unexpected("a file path in double quotes").fix(shape));
+        };
+        self.advance();
+        Ok(ItemKind::Import(Import {
+            names,
+            path,
+            path_span,
+        }))
     }
 
     fn function(&mut self) -> Parsed<ItemKind> {
@@ -860,8 +919,8 @@ fn foreign_word(word: &str) -> Option<&'static str> {
         "or" => "write `||`",
         "not" => "write `!`",
         "class" | "struct" | "type" | "interface" => "declare data with `record` or `enum`",
-        "import" | "from" | "use" => {
-            "everything built in is already available; a program is one file"
+        "from" | "use" | "require" | "include" => {
+            "write `import { name } from \"file.sqn\"` at the top of the file"
         }
         "try" | "throw" | "raise" | "except" => "return a Result and pass errors up with `?`",
         "async" | "await" => "calls already wait for their result",

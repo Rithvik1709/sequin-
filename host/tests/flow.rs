@@ -701,3 +701,79 @@ fn strangers_are_turned_away() {
         assert_eq!(host.try_post("/api/repos", json!({ "name": name })).0, 400);
     }
 }
+
+#[test]
+fn changing_a_shared_file_rechecks_the_programs_that_import_it() {
+    let host = Host::start("5");
+    let work = host.seed();
+    fs::create_dir(work.join("lib")).unwrap();
+    fs::write(
+        work.join("lib/greet.sqn"),
+        "fn greet() -> Text {\n    \"hi\"\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        work.join("app.sqn"),
+        "import { greet } from \"lib/greet.sqn\"\n\nfn main() {\n    print(greet())\n}\n\ntest \"greets\" {\n    expect greet() == \"hi\"\n}\n",
+    )
+    .unwrap();
+    succeed(&work, &["checkout", "--quiet", "-b", "agents/ada/base"]);
+    succeed(&work, &["add", "."]);
+    succeed(&work, &["commit", "--quiet", "-m", "share"]);
+    succeed(&work, &["push", "--quiet", "origin", "agents/ada/base"]);
+    let on = |branch: &'static str| {
+        move |card: &Value| card["change"]["branch"] == branch && card["change"]["status"] == "open"
+    };
+    host.wait_for(|card| on("agents/ada/base")(card) && card["column"] == "review");
+    let board = host.get("/api/board");
+    let cards = board["cards"].as_array().unwrap();
+    let change = &cards
+        .iter()
+        .find(|card| on("agents/ada/base")(card))
+        .unwrap()["change"];
+    assert_eq!(change["report"]["tests"]["state"], "passed", "{change:#}");
+    host.post(
+        &format!("/api/changes/{}/merge", change["id"]),
+        json!({ "head": change["head"] }),
+    );
+
+    let push = |branch: &str, source: &str| {
+        succeed(
+            &work,
+            &["checkout", "--quiet", "-b", branch, "agents/ada/base"],
+        );
+        fs::write(work.join("lib/greet.sqn"), source).unwrap();
+        succeed(&work, &["commit", "--quiet", "-am", branch]);
+        succeed(&work, &["push", "--quiet", "origin", branch]);
+    };
+    push(
+        "agents/ada/sneaky",
+        "fn greet() -> Text uses env.read(\"KEY\") {\n    env.read(\"KEY\").unwrap_or(\"hi\")\n}\n",
+    );
+    push("agents/ada/broken", "fn greet() -> Int {\n    1\n}\n");
+    for branch in ["agents/ada/sneaky", "agents/ada/broken"] {
+        host.wait_for(|card| {
+            card["change"]["branch"] == branch
+                && card["change"]["report"]["files"]
+                    .as_array()
+                    .is_some_and(|files| {
+                        files.iter().any(|file| {
+                            file["path"] == "app.sqn"
+                                && !file["problems"].as_array().unwrap().is_empty()
+                        })
+                    })
+        });
+    }
+    let board = host.get("/api/board");
+    for card in board["cards"].as_array().unwrap() {
+        let change = &card["change"];
+        if change["status"] != "open" {
+            continue;
+        }
+        let merge = format!("/api/changes/{}/merge", change["id"]);
+        assert_eq!(
+            host.try_post(&merge, json!({ "head": change["head"] })).0,
+            409
+        );
+    }
+}

@@ -2,9 +2,9 @@ use crate::diagnostic::{Diagnostic, Span};
 
 const MAX_TEMPLATE_NESTING: usize = 8;
 
-pub const KEYWORDS: [&str; 20] = [
-    "fn", "uses", "record", "enum", "test", "let", "var", "if", "else", "match", "while", "for",
-    "in", "return", "break", "continue", "expect", "true", "false", "_",
+pub const KEYWORDS: [&str; 21] = [
+    "import", "fn", "uses", "record", "enum", "test", "let", "var", "if", "else", "match", "while",
+    "for", "in", "return", "break", "continue", "expect", "true", "false", "_",
 ];
 
 const SYMBOLS: [&str; 28] = [

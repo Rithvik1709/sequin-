@@ -59,7 +59,7 @@ sequin run notes.sqn --allow 'fs.read("notes")'
 sequin diff main..my-branch
 ```
 
-The [language guide](docs/language.md) is the whole language in one page. There are ten programs in `examples/`.
+The [language guide](docs/language.md) is the whole language in one page. There are eleven programs in `examples/`. `stock_report.sqn` shows how to split a program over several files with `import`.
 
 ## Other agents
 

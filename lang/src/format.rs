@@ -7,7 +7,9 @@ const INDENT: &str = "    ";
 pub fn format(program: &Program) -> String {
     let mut out = String::new();
     for (index, item) in program.items.iter().enumerate() {
-        if index > 0 {
+        let together =
+            index > 0 && item.lead.comments.is_empty() && matches!(item.kind, ItemKind::Import(_));
+        if index > 0 && !together {
             out.push('\n');
         }
         comments(&mut out, &item.lead.comments, 0);
@@ -33,6 +35,19 @@ fn comments(out: &mut String, comments: &[String], level: usize) {
 
 fn declaration(kind: &ItemKind) -> String {
     match kind {
+        ItemKind::Import(import) => {
+            let names: Vec<_> = import.names.iter().map(|(name, _)| name.as_str()).collect();
+            let from = quoted(&import.path);
+            let short = format!("import {{ {} }} from {from}", names.join(", "));
+            if short.len() <= WIDTH {
+                short
+            } else {
+                format!(
+                    "import {{\n{INDENT}{},\n}} from {from}",
+                    names.join(&format!(",\n{INDENT}"))
+                )
+            }
+        }
         ItemKind::Record(record) => members(
             &format!("record {}", record.name),
             record

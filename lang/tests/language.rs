@@ -1,8 +1,9 @@
 use sequin_lang::capability::{Capabilities, Capability};
-use sequin_lang::diff::compare;
+use sequin_lang::diff::{self, FileDiff};
 use sequin_lang::gateway::Gateway;
 use sequin_lang::interpreter::{Budget, FaultKind, Interpreter};
-use sequin_lang::{analyse, format, parser, with_large_stack};
+use sequin_lang::project::{Project, dependents};
+use sequin_lang::{analyse, analyse_file, format, parser, with_large_stack};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -73,20 +74,63 @@ fn examples() -> Vec<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "sqn"))
         .collect();
+    files.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/shared/stock.sqn"));
     files.sort();
     files
+}
+
+fn from_disk(path: &str) -> Result<Option<String>, String> {
+    Ok(fs::read_to_string(path).ok())
+}
+
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+fn reader<'a>(files: Files<'a>) -> impl FnMut(&str) -> Result<Option<String>, String> + 'a {
+    move |path| {
+        let found = files.iter().find(|(name, _)| *name == path);
+        Ok(found.map(|(_, source)| (*source).to_owned()))
+    }
+}
+
+fn problems(files: Files) -> Vec<String> {
+    let problems = analyse_file(files[0].0, &mut reader(files)).err();
+    problems
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn run_files(files: Files, allow: &[&str]) -> (String, Option<String>) {
+    let project: Project = analyse_file(files[0].0, &mut reader(files))
+        .unwrap_or_else(|problems| panic!("{problems:#?}"));
+    let mut output = Vec::new();
+    let gateway = Gateway::new(grants(allow), None);
+    let result = Interpreter::new(&project, gateway, Budget::default(), &mut output)
+        .run_main(Vec::new())
+        .err()
+        .map(|fault| fault.detail.to_string());
+    (String::from_utf8(output).unwrap(), result)
+}
+
+fn compare(path: &str, old: Option<&str>, new: Option<&str>) -> FileDiff {
+    let give = |source: Option<&str>| {
+        let source = source.map(str::to_owned);
+        move |_: &str| Ok(source.clone())
+    };
+    diff::compare(path, &mut give(old), &mut give(new))
 }
 
 #[test]
 fn examples_check_format_and_pass_their_tests() {
     let files = examples();
-    assert_eq!(files.len(), 10);
+    assert_eq!(files.len(), 12);
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
         with_large_stack(|| {
-            let program =
-                analyse(&source).unwrap_or_else(|problems| panic!("{file:?} {problems:#?}"));
-            assert_eq!(format::format(&program), source, "{file:?}");
+            let program = analyse_file(&file.to_string_lossy(), &mut from_disk)
+                .unwrap_or_else(|problems| panic!("{file:?} {problems:#?}"));
+            assert_eq!(format::format(program.entry()), source, "{file:?}");
             assert!(program.tests().count() > 0, "{file:?}");
             for test in program.tests() {
                 let mut output = Vec::new();
@@ -417,4 +461,148 @@ fn diffs_report_gained_and_lost_access() {
         compare("a.sqn", Some(old), Some("broken")).problems.len(),
         1
     );
+}
+
+#[test]
+fn programs_can_span_files_that_keep_their_own_names() {
+    let files: Files = &[
+        (
+            "app/main.sqn",
+            "import { Shape, area, twice } from \"../lib/shape.sqn\"\nimport { shout } from \"text.sqn\"\n\nrecord Size {\n    label: Text\n}\n\nfn helper(n: Int) -> Int {\n    n + 1\n}\n\nfn main() {\n    let shapes = [Shape.Square(3), Shape.Empty]\n    for shape in shapes {\n        print(shout(area(shape).to_text()))\n    }\n    print([1, 2].map(twice))\n    print(helper(1))\n    print(Size(label: \"mine\"))\n}\n",
+        ),
+        (
+            "app/text.sqn",
+            "import { helper } from \"main.sqn\"\n\nfn shout(text: Text) -> Text {\n    f\"{text}! {helper(9)}\"\n}\n",
+        ),
+        (
+            "lib/shape.sqn",
+            "record Size {\n    side: Int\n}\n\nenum Shape {\n    Square(Int)\n    Empty\n}\n\nfn helper(size: Size) -> Int {\n    size.side * size.side\n}\n\nfn twice(n: Int) -> Int {\n    n * 2\n}\n\nfn area(shape: Shape) -> Int {\n    match shape {\n        Shape.Square(side) => helper(Size(side: side))\n        Shape.Empty => 0\n    }\n}\n",
+        ),
+    ];
+    let (output, fault) = run_files(files, &[]);
+    assert_eq!(fault, None);
+    assert_eq!(output, "9! 10\n0! 10\n[2, 4]\n2\nSize(label: \"mine\")\n");
+}
+
+#[test]
+fn faults_name_the_file_they_happened_in() {
+    let main = "import { half, apply } from \"lib.sqn\"\nfn main() {\n    print(half(0))\n}\n";
+    let lib = "fn half(n: Int) -> Int { 10 / n }\nfn apply(f: fn(Int) -> Int) -> Int { f(0) }\n";
+    let (_, fault) = run_files(&[("main.sqn", main), ("lib.sqn", lib)], &[]);
+    assert_eq!(fault.unwrap(), "lib.sqn:1:29 R102 division by zero");
+    let main =
+        "import { apply } from \"lib.sqn\"\nfn main() {\n    print(apply(fn(n) { 1 / n }))\n}\n";
+    let (_, fault) = run_files(&[("main.sqn", main), ("lib.sqn", lib)], &[]);
+    assert_eq!(fault.unwrap(), "3:27 R102 division by zero");
+}
+
+#[test]
+fn imports_cannot_hide_access() {
+    let lib = "fn send(text: Text) uses http.post(\"a.com\") {\n    let _ = http.post(\"https://a.com\", text)\n}\n";
+    for quiet in [
+        "import { send } from \"lib.sqn\"\nfn main() {\n    send(\"x\")\n}\n",
+        "import { send } from \"lib.sqn\"\nfn main() {\n    let _ = [\"x\"].map(send)\n}\n",
+    ] {
+        let found = problems(&[("main.sqn", quiet), ("lib.sqn", lib)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("P101"), "{found:?}");
+    }
+    let open = "import { send } from \"lib.sqn\"\nfn main() uses http.post(\"a.com\") {\n    send(\"x\")\n}\n";
+    let (output, fault) = run_files(&[("main.sqn", open), ("lib.sqn", lib)], &[]);
+    assert!(output.is_empty() && fault.unwrap().contains("P200"));
+    let liar = "fn send(text: Text) {\n    let _ = http.post(\"https://a.com\", text)\n}\n";
+    let found = problems(&[("main.sqn", open), ("lib.sqn", liar)]);
+    assert!(found[0].starts_with("lib.sqn:2:17 P101"), "{found:?}");
+}
+
+#[test]
+fn import_mistakes_are_explained() {
+    let lib = "enum Level {\n    Low\n    High\n}\nrecord Item {\n    name: Text\n}\nfn level() -> Level { Level.Low }\nfn named(item: Item) -> Text { item.name }\nfn main() {}\n";
+    let check = |main: &str| problems(&[("main.sqn", main), ("lib.sqn", lib)]);
+    for (main, expected) in [
+        ("import { a } from \"gone.sqn\"", "1:19 I100"),
+        ("import { a } from \"/etc/a.sqn\"", "1:19 I101"),
+        ("import { a } from \"lib\"", "1:19 I101"),
+        (
+            "import { levle } from \"lib.sqn\"",
+            "valid here: Item, Level, level, named",
+        ),
+        (
+            "import { main } from \"lib.sqn\"",
+            "belongs to its own file",
+        ),
+        (
+            "import { level } from \"lib.sqn\"\nfn level() {}",
+            "1:10 N102",
+        ),
+        ("fn a() {}\nimport { level } from \"lib.sqn\"", "2:1 S105"),
+        (
+            "import level from \"lib.sqn\"",
+            "write `import { name } from",
+        ),
+        ("from lib import level", "write `import { name } from"),
+        ("import { level, level } from \"lib.sqn\"", "1:17 S102"),
+        (
+            "import { level } from \"lib.sqn\"\nfn a(l: Level) {}",
+            "add `Level` to the import from \"lib.sqn\"",
+        ),
+        (
+            "import { level } from \"lib.sqn\"\nfn a() -> Int {\n    match level() {\n        Level.Low => 1\n        _ => 2\n    }\n}",
+            "add `Level` to the import from \"lib.sqn\"",
+        ),
+        (
+            "import { named } from \"lib.sqn\"\nrecord Item {\n    name: Text\n}\nfn a() -> Text { named(Item(name: \"x\")) }",
+            "expected Item, found Item with the same name from another file",
+        ),
+    ] {
+        let found = check(main);
+        assert!(
+            found.iter().any(|problem| problem.contains(expected)),
+            "{main}\n{found:#?}"
+        );
+    }
+    let mut endless = |path: &str| {
+        Ok(Some(format!(
+            "import {{ a }} from \"x{path}\"\nfn a() {{}}\n"
+        )))
+    };
+    let found = analyse_file("a.sqn", &mut endless).err().unwrap();
+    assert_eq!(found[0].code, "I104");
+}
+
+#[test]
+fn a_shared_file_brings_its_dependents_into_review() {
+    let old: Files = &[
+        (
+            "main.sqn",
+            "import { a } from \"lib/a.sqn\"\nfn main() {\n    a()\n}\n",
+        ),
+        (
+            "lib/a.sqn",
+            "import { b } from \"b.sqn\"\nfn a() {\n    b()\n}\n",
+        ),
+        ("lib/b.sqn", "fn b() {}\n"),
+        ("alone.sqn", "fn main() {}\n"),
+    ];
+    let mut new = old.to_vec();
+    new[2].1 = "fn b() uses fs.delete(\"/\") {\n    let _ = fs.delete(\"/x\")\n}\n";
+    let all: Vec<String> = old.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let changed = ["lib/b.sqn".to_owned()];
+    let also = dependents(&changed, &all, &mut reader(&new));
+    assert_eq!(also, ["lib/a.sqn", "main.sqn"]);
+    let compare = |path: &str| diff::compare(path, &mut reader(old), &mut reader(&new));
+    assert_eq!(compare("lib/b.sqn").gained.len(), 1);
+    assert!(compare("lib/a.sqn").problems[0].contains("P101"));
+    assert!(compare("main.sqn").problems[0].starts_with(" imported lib/a.sqn:3:5 P101"));
+}
+
+#[test]
+fn imports_are_formatted() {
+    let messy = "import {b,a,} from \"x.sqn\"\n\n\nimport { c\n d } from \"y.sqn\"\nfn main() {}\n";
+    let tidy = format::format(&parser::parse(messy).unwrap());
+    assert_eq!(
+        tidy,
+        "import { b, a } from \"x.sqn\"\nimport { c, d } from \"y.sqn\"\n\nfn main() {}\n"
+    );
+    assert_eq!(format::format(&parser::parse(&tidy).unwrap()), tidy);
 }

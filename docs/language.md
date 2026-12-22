@@ -1,6 +1,6 @@
 # Sequin language guide
 
-A program is one `.sqn` file. There are no imports, classes, exceptions, null, semicolons or in-place mutation. A line break ends a statement. Comments use `//` on their own line, above a statement or declaration.
+A program is one or more `.sqn` files. There are no packages, classes, exceptions, null, semicolons or in-place mutation. A line break ends a statement. Comments use `//` on their own line, above a statement or declaration.
 
 ## Example
 
@@ -56,6 +56,18 @@ test "labels a closed status" {
 - Give empty values a type: `var names: List<Text> = []`.
 - `main` takes nothing or `List<Text>`, and returns nothing or `Result<Unit, Text>`. Returning `Err(message)` prints the message and exits with code 1.
 - Tests have no permissions, so test functions that take data as parameters.
+
+## Several files
+
+```
+import { Item, level } from "shared/stock.sqn"
+```
+
+- Imports go at the top. The path starts from the folder of the file that has the import, and may use `../`.
+- You can import functions, records and enums, but not `main` or tests. Import a type to write its name or match on it.
+- Each file has its own names, so two files can both have a private `helper`. A file cannot import a name it also declares.
+- Imports do not hide access: a function that calls an imported function must list its permissions under `uses` too.
+- `sequin check` also checks imported files. `sequin test` runs only the tests in the files you name.
 
 ## Types and methods
 

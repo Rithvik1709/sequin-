@@ -10,20 +10,28 @@ pub mod gateway;
 pub mod interpreter;
 pub mod lexer;
 pub mod parser;
+pub mod project;
 pub mod types;
 pub mod value;
 
-use ast::Program;
 use diagnostic::Diagnostic;
+use project::{Project, Reader};
 
 pub const MAX_SOURCE_BYTES: usize = 512 * 1024;
 const STACK_BYTES: usize = 256 * 1024 * 1024;
 
-pub fn analyse(source: &str) -> Result<Program, Vec<Diagnostic>> {
-    let program = parser::parse(source).map_err(|error| vec![error])?;
-    let problems = checker::check(&program);
+pub fn analyse(source: &str) -> Result<Project, Vec<Diagnostic>> {
+    const ONLY: &str = "program.sqn";
+    analyse_file(ONLY, &mut |path| {
+        Ok((path == ONLY).then(|| source.to_owned()))
+    })
+}
+
+pub fn analyse_file(path: &str, read: Reader) -> Result<Project, Vec<Diagnostic>> {
+    let project = project::load(path, read)?;
+    let problems = checker::check(&project);
     if problems.is_empty() {
-        Ok(program)
+        Ok(project)
     } else {
         Err(problems)
     }

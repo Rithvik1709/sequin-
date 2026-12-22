@@ -1,0 +1,20 @@
+import { Item, Level, level, parse_item } from "shared/stock.sqn"
+
+fn advice(item: Item) -> Text {
+    match level(item) {
+        Level.Empty => f"{item.name}: order now"
+        Level.Low(left) => f"{item.name}: only {left} left"
+        Level.Fine => f"{item.name}: fine"
+    }
+}
+
+fn main() -> Result<Unit, Text> uses fs.read("examples/data/stock.csv") {
+    for line in fs.read("examples/data/stock.csv")?.lines() {
+        print(advice(parse_item(line)?))
+    }
+    Ok(())
+}
+
+test "warns before running out" {
+    expect advice(Item(name: "tea", count: 3)) == "tea: only 3 left"
+}

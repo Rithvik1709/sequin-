@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
 use clap::{Parser, Subcommand};
-use sequin_lang::ast::Program;
 use sequin_lang::capability::{Capabilities, Capability};
 use sequin_lang::diagnostic::Diagnostic;
 use sequin_lang::diff::{FileDiff, compare, declared};
 use sequin_lang::gateway::Gateway;
 use sequin_lang::interpreter::{Budget, Fault, FaultKind, Interpreter};
-use sequin_lang::{analyse, format, parser, with_large_stack};
+use sequin_lang::project::{Project, dependents, remember, tidy};
+use sequin_lang::{analyse_file, format, parser, with_large_stack};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -117,17 +117,39 @@ fn dispatch(command: Command) -> Result<u8, String> {
     }
 }
 
+type Found = Result<Option<String>, String>;
+
 fn read(file: &Path) -> Result<String, String> {
     fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))
 }
 
-fn load(file: &Path) -> Result<Result<Program, Vec<Diagnostic>>, String> {
-    Ok(analyse(&read(file)?))
+fn from_disk(file: &Path) -> Result<(String, impl FnMut(&str) -> Found), String> {
+    let source = read(file)?;
+    let entry = tidy(&file.to_string_lossy());
+    let own = entry.clone();
+    Ok((entry, move |path: &str| {
+        if path == own {
+            return Ok(Some(source.clone()));
+        }
+        match fs::read_to_string(path) {
+            Ok(source) => Ok(Some(source)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }))
+}
+
+fn load(file: &Path) -> Result<Result<Project, Vec<Diagnostic>>, String> {
+    let (path, mut read) = from_disk(file)?;
+    Ok(analyse_file(&path, &mut read))
 }
 
 fn show(file: &Path, problems: &[Diagnostic]) {
     for problem in problems {
-        eprintln!("{}:{problem}", file.display());
+        match problem.file {
+            Some(_) => eprintln!("{problem}"),
+            None => eprintln!("{}:{problem}", file.display()),
+        }
     }
 }
 
@@ -271,7 +293,8 @@ fn test(files: &[PathBuf], as_json: bool) -> Result<u8, String> {
 }
 
 fn permissions(file: &Path, as_json: bool) -> Result<u8, String> {
-    let functions = match declared(&read(file)?) {
+    let (path, mut read) = from_disk(file)?;
+    let functions = match declared(&path, &mut read) {
         Ok(functions) => functions,
         Err(problems) => {
             show(file, &problems);
@@ -314,6 +337,21 @@ fn git(arguments: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+fn importers(commit: &str) -> Result<Vec<String>, String> {
+    let output = Process::new("git")
+        .args(["grep", "--full-name", "-lzF", "-e", "import", commit])
+        .args(["--", ":(top)*.sqn"])
+        .output()
+        .map_err(|error| format!("git: {error}"))?;
+    match output.status.code() {
+        Some(0 | 1) => Ok(String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter_map(|line| Some(line.split_once(':')?.1.to_owned()))
+            .collect()),
+        _ => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+    }
+}
+
 fn commit(name: &str) -> Result<String, String> {
     let spec = format!("{name}^{{commit}}");
     let id = git(&[
@@ -342,22 +380,23 @@ fn diff(range: &str, as_json: bool, deny_new: bool) -> Result<u8, String> {
         .split('\0')
         .filter(|path| !path.is_empty())
         .collect();
-    let show_file = |commit: &str, path: &str| {
-        git(&["show", &format!("{commit}:{path}")])
-            .ok()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    let at = |commit: &str| {
+        let commit = commit.to_owned();
+        remember(move |path: &str| {
+            Ok(git(&["show", &format!("{commit}:{path}")])
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+        })
     };
-    let (programs, others): (Vec<&str>, Vec<&str>) =
-        paths.into_iter().partition(|path| path.ends_with(".sqn"));
+    let (mut before, mut after) = (at(&base), at(&new));
+    let (mut programs, others): (Vec<String>, Vec<String>) = paths
+        .into_iter()
+        .map(str::to_owned)
+        .partition(|path| path.ends_with(".sqn"));
+    programs.extend(dependents(&programs, &importers(&new)?, &mut after));
     let diffs: Vec<FileDiff> = programs
         .iter()
-        .map(|path| {
-            compare(
-                path,
-                show_file(&base, path).as_deref(),
-                show_file(&new, path).as_deref(),
-            )
-        })
+        .map(|path| compare(path, &mut before, &mut after))
         .collect();
     let gained = diffs.iter().any(|diff| !diff.gained.is_empty());
     let broken = diffs.iter().any(|diff| !diff.problems.is_empty());

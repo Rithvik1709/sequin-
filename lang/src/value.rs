@@ -34,8 +34,9 @@ pub struct VariantValue {
 
 #[derive(Debug)]
 pub enum FunctionValue {
-    Named(String),
+    Named(usize, String),
     Closure {
+        file: usize,
         lambda: Rc<Lambda>,
         captured: Vec<(String, Value)>,
         uses: Rc<Capabilities>,

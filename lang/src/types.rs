@@ -13,8 +13,8 @@ pub enum Type {
     Map(Box<Type>),
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
-    Record(String),
-    Enum(String),
+    Record(usize, String),
+    Enum(usize, String),
     Function(Vec<Type>, Box<Type>, Capabilities),
     Unknown(usize),
     Never,
@@ -51,7 +51,7 @@ impl fmt::Display for Type {
             Self::Map(item) => write!(f, "Map<{item}>"),
             Self::Option(item) => write!(f, "Option<{item}>"),
             Self::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
-            Self::Record(name) | Self::Enum(name) => f.write_str(name),
+            Self::Record(_, name) | Self::Enum(_, name) => f.write_str(name),
             Self::Function(params, result, uses) => {
                 let params = params.iter().map(ToString::to_string).collect::<Vec<_>>();
                 write!(f, "fn({}) -> {result}", params.join(", "))?;

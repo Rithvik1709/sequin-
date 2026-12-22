@@ -1,9 +1,9 @@
 use crate::ast::*;
 use crate::capability::{self, Capabilities, Capability, covered};
 use crate::diagnostic::{Diagnostic, Span};
+use crate::project::{File, Project, Scope};
 use crate::types::Type;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::collections::HashSet;
 
 pub const MODULES: [&str; 7] = ["fs", "http", "env", "clock", "random", "json", "map"];
 const RESERVED: [&str; 5] = ["print", "Some", "None", "Ok", "Err"];
@@ -75,36 +75,42 @@ struct Context {
 }
 
 struct Checker<'a> {
-    functions: HashMap<&'a str, &'a Rc<Function>>,
-    records: HashMap<&'a str, &'a Record>,
-    enums: HashMap<&'a str, &'a Enum>,
+    project: &'a Project,
+    scopes: Vec<Scope<'a>>,
+    file: usize,
     unknowns: Vec<Option<Type>>,
     bindings: Vec<Binding>,
     context: Context,
     problems: Vec<Diagnostic>,
 }
 
-pub fn check(program: &Program) -> Vec<Diagnostic> {
+pub fn check(project: &Project) -> Vec<Diagnostic> {
     let mut checker = Checker {
-        functions: HashMap::new(),
-        records: HashMap::new(),
-        enums: HashMap::new(),
+        project,
+        scopes: project.scopes(),
+        file: 0,
         unknowns: Vec::new(),
         bindings: Vec::new(),
         context: Context::default(),
         problems: Vec::new(),
     };
-    checker.collect(program);
-    for item in &program.items {
-        checker.item(item);
+    let mut problems = Vec::new();
+    for (index, file) in project.files.iter().enumerate() {
+        checker.file = index;
+        checker.collect(file);
+        for item in &file.program.items {
+            checker.item(item);
+        }
+        let mut found = std::mem::take(&mut checker.problems);
+        found.sort_by_key(|problem| (problem.span.line, problem.span.column));
+        found.dedup_by(|a, b| a.span == b.span && a.message == b.message);
+        problems.extend(
+            found
+                .into_iter()
+                .map(|problem| problem.within((index > 0).then_some(&file.path))),
+        );
     }
-    checker
-        .problems
-        .sort_by_key(|problem| (problem.span.line, problem.span.column));
-    checker
-        .problems
-        .dedup_by(|a, b| a.span == b.span && a.message == b.message);
-    checker.problems
+    problems
 }
 
 impl<'a> Checker<'a> {
@@ -117,53 +123,91 @@ impl<'a> Checker<'a> {
         Type::Never
     }
 
-    fn collect(&mut self, program: &'a Program) {
-        for item in &program.items {
-            let name = match &item.kind {
-                ItemKind::Function(function) => &function.name,
-                ItemKind::Record(record) => &record.name,
-                ItemKind::Enum(declared) => &declared.name,
-                ItemKind::Test(_) => continue,
-            };
-            if MODULES.contains(&name.as_str())
-                || RESERVED.contains(&name.as_str())
-                || BUILTIN_TYPES.contains(&name.as_str())
-            {
-                self.report(Diagnostic::new(
-                    "N101",
-                    item.span,
-                    format!("`{name}` is built in; choose another name"),
-                ));
-                continue;
+    fn scope(&self) -> &Scope<'a> {
+        &self.scopes[self.file]
+    }
+
+    fn in_file<T>(&mut self, home: usize, work: impl FnOnce(&mut Self) -> T) -> T {
+        let here = std::mem::replace(&mut self.file, home);
+        let known = self.problems.len();
+        let result = work(self);
+        self.file = here;
+        if home != here {
+            self.problems.truncate(known);
+        }
+        result
+    }
+
+    fn importable(&self, name: &str) -> Option<String> {
+        let file = &self.project.files[self.file];
+        file.program
+            .imports()
+            .zip(&file.imports)
+            .find(|(_, target)| self.project.files[**target].program.shared(name).is_some())
+            .map(|(import, _)| format!("add `{name}` to the import from \"{}\"", import.path))
+    }
+
+    fn collect(&mut self, file: &'a File) {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for item in &file.program.items {
+            if let Some(name) = item.kind.name() {
+                if MODULES.contains(&name)
+                    || RESERVED.contains(&name)
+                    || BUILTIN_TYPES.contains(&name)
+                {
+                    self.report(Diagnostic::new(
+                        "N101",
+                        item.span,
+                        format!("`{name}` is built in; choose another name"),
+                    ));
+                } else if !seen.insert(name) {
+                    self.report(Diagnostic::new(
+                        "N102",
+                        item.span,
+                        format!("`{name}` is declared twice"),
+                    ));
+                }
             }
-            let duplicate = self.functions.contains_key(name.as_str())
-                || self.records.contains_key(name.as_str())
-                || self.enums.contains_key(name.as_str());
-            if duplicate {
-                self.report(Diagnostic::new(
-                    "N102",
-                    item.span,
-                    format!("`{name}` is declared twice"),
-                ));
-                continue;
-            }
-            match &item.kind {
-                ItemKind::Function(function) => {
-                    self.functions.insert(name, function);
+        }
+        let mut imported: HashSet<&str> = HashSet::new();
+        for (import, target) in file.program.imports().zip(&file.imports) {
+            let wanted = &self.project.files[*target].program;
+            for (name, span) in &import.names {
+                if wanted.shared(name).is_none() {
+                    let problem = Diagnostic::new(
+                        "I102",
+                        *span,
+                        format!("`{}` has nothing to import called `{name}`", import.path),
+                    );
+                    let names: Vec<_> = wanted
+                        .items
+                        .iter()
+                        .filter_map(|item| item.kind.name())
+                        .filter(|name| *name != "main")
+                        .map(str::to_owned)
+                        .collect();
+                    self.report(if name == "main" {
+                        problem.fix("`main` belongs to its own file; import the functions it calls")
+                    } else {
+                        problem.options(sorted(names))
+                    });
+                } else if seen.contains(name.as_str()) || !imported.insert(name) {
+                    self.report(
+                        Diagnostic::new(
+                            "N102",
+                            *span,
+                            format!("`{name}` is already declared or imported in this file"),
+                        )
+                        .fix("rename one of them"),
+                    );
                 }
-                ItemKind::Record(record) => {
-                    self.records.insert(name, record);
-                }
-                ItemKind::Enum(declared) => {
-                    self.enums.insert(name, declared);
-                }
-                ItemKind::Test(_) => {}
             }
         }
     }
 
     fn item(&mut self, item: &'a Item) {
         match &item.kind {
+            ItemKind::Import(_) => {}
             ItemKind::Record(record) => {
                 for (_, field) in &record.fields {
                     self.convert(field);
@@ -286,22 +330,28 @@ impl<'a> Checker<'a> {
                     ("Map", Some(item), _) => Type::Map(Box::new(item)),
                     ("Option", Some(item), _) => Type::option(item),
                     ("Result", Some(err), Some(ok)) => Type::result(ok, err),
-                    _ if self.records.contains_key(name.as_str()) => Type::Record(name.clone()),
-                    _ if self.enums.contains_key(name.as_str()) => Type::Enum(name.clone()),
                     _ => {
+                        if let Some((home, _)) = self.scope().records.get(name.as_str()) {
+                            return Type::Record(*home, name.clone());
+                        }
+                        if let Some((home, _)) = self.scope().enums.get(name.as_str()) {
+                            return Type::Enum(*home, name.clone());
+                        }
                         let options: Vec<_> = BUILTIN_TYPES
                             .iter()
                             .map(|name| (*name).to_owned())
-                            .chain(self.records.keys().map(|name| (*name).to_owned()))
-                            .chain(self.enums.keys().map(|name| (*name).to_owned()))
+                            .chain(self.scope().names())
                             .collect();
                         let problem = Diagnostic::new(
                             "N100",
                             expr.span,
                             format!("there is no type called `{name}`"),
                         );
-                        let problem = match foreign_type(name) {
-                            Some(known) => problem.fix(format!("write `{known}`")),
+                        let hint = foreign_type(name)
+                            .map(|known| format!("write `{known}`"))
+                            .or_else(|| self.importable(name));
+                        let problem = match hint {
+                            Some(hint) => problem.fix(hint),
                             None => problem.options(sorted(options)),
                         };
                         self.fail(problem)
@@ -389,7 +439,16 @@ impl<'a> Checker<'a> {
             return;
         }
         let (expected, found) = (self.resolve_fully(expected), self.resolve_fully(found));
-        let problem = Diagnostic::new("T100", span, format!("expected {expected}, found {found}"));
+        let same = if expected.to_string() == found.to_string() {
+            " with the same name from another file"
+        } else {
+            ""
+        };
+        let problem = Diagnostic::new(
+            "T100",
+            span,
+            format!("expected {expected}, found {found}{same}"),
+        );
         let fix = match (&expected, &found) {
             (Type::Float, Type::Int) => Some("convert it with `.to_float()`".to_owned()),
             (Type::Int, Type::Float) => Some("convert it with `.round()`".to_owned()),
@@ -633,9 +692,7 @@ impl<'a> Checker<'a> {
             .bindings
             .iter()
             .map(|binding| binding.name.clone())
-            .chain(self.functions.keys().map(|name| (*name).to_owned()))
-            .chain(self.records.keys().map(|name| (*name).to_owned()))
-            .chain(self.enums.keys().map(|name| (*name).to_owned()))
+            .chain(self.scope().names())
             .chain(MODULES.iter().map(|name| (*name).to_owned()))
             .chain(["print".to_owned()])
             .collect();
@@ -653,6 +710,7 @@ impl<'a> Checker<'a> {
             "open" => Some("use `fs.read(path)`"),
             _ => None,
         };
+        let hint = hint.map(str::to_owned).or_else(|| self.importable(name));
         let problem = Diagnostic::new("N100", span, format!("there is nothing called `{name}`"));
         self.fail(match hint {
             Some(hint) => problem.fix(hint),
@@ -745,8 +803,9 @@ impl<'a> Checker<'a> {
             let item = self.unknown();
             return Type::option(item);
         }
-        if let Some(function) = self.functions.get(name).copied() {
-            return self.function_type(function);
+        if let Some(function) = self.scope().functions.get(name).copied() {
+            let (home, function) = function;
+            return self.in_file(home, |checker| checker.function_type(function));
         }
         if RESERVED.contains(&name) || MODULES.contains(&name) {
             return self.fail(
@@ -873,13 +932,15 @@ impl<'a> Checker<'a> {
         let owner = self.infer(object, None);
         match self.resolve(&owner) {
             Type::Never => Type::Never,
-            Type::Record(name) => match self.record_field(&name, field) {
+            Type::Record(home, name) => match self.record_field(home, &name, field) {
                 Some(ty) => ty,
                 None => {
-                    let fields = self
+                    let fields = self.scopes[home]
                         .records
                         .get(name.as_str())
-                        .map(|record| record.fields.iter().map(|(name, _)| name.clone()).collect())
+                        .map(|(_, record)| {
+                            record.fields.iter().map(|(name, _)| name.clone()).collect()
+                        })
                         .unwrap_or_default();
                     self.fail(
                         Diagnostic::new("N107", span, format!("{name} has no field `{field}`"))
@@ -901,10 +962,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn record_field(&mut self, record: &str, field: &str) -> Option<Type> {
-        let declared = self.records.get(record).copied()?;
+    fn record_field(&mut self, home: usize, record: &str, field: &str) -> Option<Type> {
+        let (_, declared) = self.scopes[home].records.get(record).copied()?;
         let (_, ty) = declared.fields.iter().find(|(name, _)| name == field)?;
-        Some(self.convert(ty))
+        Some(self.in_file(home, |checker| checker.convert(ty)))
     }
 
     fn variant(
@@ -919,11 +980,13 @@ impl<'a> Checker<'a> {
         if self.find(name).is_some() {
             return None;
         }
-        let declared = self.enums.get(name.as_str()).copied()?;
+        let (home, declared) = self.scope().enums.get(name.as_str()).copied()?;
         match declared.variants.iter().find(|(found, _)| found == variant) {
             Some((_, payload)) => {
-                let payload = payload.as_ref().map(|payload| self.convert(payload));
-                Some((Type::Enum(name.clone()), Some(payload)))
+                let payload = payload
+                    .as_ref()
+                    .map(|payload| self.in_file(home, |checker| checker.convert(payload)));
+                Some((Type::Enum(home, name.clone()), Some(payload)))
             }
             None => {
                 let ty = self.fail(
@@ -966,8 +1029,8 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
-                if let Some(record) = self.records.get(name.as_str()).copied() {
-                    return self.construct(record, arguments, span);
+                if let Some((home, record)) = self.scope().records.get(name.as_str()).copied() {
+                    return self.construct(home, record, arguments, span);
                 }
             }
             ExprKind::Field(object, member) => {
@@ -998,8 +1061,8 @@ impl<'a> Checker<'a> {
                 }
                 let owner = self.infer(object, None);
                 let owner = self.resolve(&owner);
-                if let Type::Record(name) = &owner
-                    && let Some(ty) = self.record_field(name, member)
+                if let Type::Record(home, name) = &owner
+                    && let Some(ty) = self.record_field(*home, name, member)
                 {
                     return self.call_value(&ty, member, arguments, span);
                 }
@@ -1085,11 +1148,17 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn construct(&mut self, record: &'a Record, arguments: &'a [Argument], span: Span) -> Type {
+    fn construct(
+        &mut self,
+        home: usize,
+        record: &'a Record,
+        arguments: &'a [Argument],
+        span: Span,
+    ) -> Type {
         let mut missing: Vec<_> = record.fields.iter().map(|(name, _)| name.clone()).collect();
         for argument in arguments {
             let field = argument.name.as_deref().unwrap_or_default();
-            let expected = self.record_field(&record.name, field);
+            let expected = self.record_field(home, &record.name, field);
             let found = self.infer(&argument.value, expected.as_ref());
             match expected {
                 Some(expected) => {
@@ -1124,7 +1193,7 @@ impl<'a> Checker<'a> {
                     .fix(format!("add {}", missing.join(", "))),
             );
         }
-        Type::Record(record.name.clone())
+        Type::Record(home, record.name.clone())
     }
 
     fn module_call(
@@ -1433,7 +1502,7 @@ impl<'a> Checker<'a> {
             PatternKind::Bind(name) => {
                 if name.starts_with(|c: char| c.is_ascii_uppercase()) {
                     let owner = match self.resolve(ty) {
-                        Type::Enum(owner) => owner,
+                        Type::Enum(_, owner) => owner,
                         _ => "EnumName".to_owned(),
                     };
                     self.report(
@@ -1463,23 +1532,29 @@ impl<'a> Checker<'a> {
                         _ => None,
                     },
                     Some(name) => {
-                        let declared = self.enums.get(name.as_str()).copied();
+                        let declared = self.scope().enums.get(name.as_str()).copied();
                         declared
-                            .and_then(|declared| {
-                                declared.variants.iter().find(|(found, _)| found == variant)
+                            .and_then(|(home, declared)| {
+                                let (_, payload) = declared
+                                    .variants
+                                    .iter()
+                                    .find(|(found, _)| found == variant)?;
+                                Some((home, payload))
                             })
-                            .map(|(_, payload)| {
-                                let payload = payload.as_ref().map(|ty| self.convert(ty));
-                                (Type::Enum(name.clone()), payload)
+                            .map(|(home, payload)| {
+                                let payload = payload
+                                    .as_ref()
+                                    .map(|ty| self.in_file(home, |checker| checker.convert(ty)));
+                                (Type::Enum(home, name.clone()), payload)
                             })
                     }
                 };
                 let Some((matched, inner)) = found else {
                     let options = match self.resolve(ty) {
-                        Type::Enum(name) => self
+                        Type::Enum(home, name) => self.scopes[home]
                             .enums
                             .get(name.as_str())
-                            .map(|declared| {
+                            .map(|(_, declared)| {
                                 declared
                                     .variants
                                     .iter()
@@ -1492,10 +1567,16 @@ impl<'a> Checker<'a> {
                     let shown = enum_name
                         .as_ref()
                         .map_or(variant.clone(), |name| format!("{name}.{variant}"));
-                    self.report(
-                        Diagnostic::new("N107", span, format!("there is no variant `{shown}`"))
-                            .options(options),
-                    );
+                    let problem =
+                        Diagnostic::new("N107", span, format!("there is no variant `{shown}`"));
+                    let missing = enum_name
+                        .as_ref()
+                        .filter(|name| !self.scope().enums.contains_key(name.as_str()))
+                        .and_then(|name| self.importable(name));
+                    self.report(match missing {
+                        Some(hint) => problem.fix(hint),
+                        None => problem.options(options),
+                    });
                     return;
                 };
                 self.expect_type(ty, &matched, span);
@@ -1543,20 +1624,24 @@ impl<'a> Checker<'a> {
                 ("Ok".to_owned(), Some((**ok).clone())),
                 ("Err".to_owned(), Some((**err).clone())),
             ],
-            Type::Enum(name) => {
-                let declared = self.enums.get(name.as_str()).copied()?;
+            Type::Enum(home, name) => {
+                let home = *home;
+                let (_, declared) = self.scopes[home].enums.get(name.as_str()).copied()?;
                 declared
                     .variants
                     .iter()
                     .map(|(variant, payload)| {
-                        (variant.clone(), payload.as_ref().map(|ty| self.convert(ty)))
+                        let payload = payload
+                            .as_ref()
+                            .map(|ty| self.in_file(home, |checker| checker.convert(ty)));
+                        (variant.clone(), payload)
                     })
                     .collect()
             }
             _ => return Some("_".to_owned()),
         };
         let prefix = match &ty {
-            Type::Enum(name) => format!("{name}."),
+            Type::Enum(_, name) => format!("{name}."),
             _ => String::new(),
         };
         for (variant, payload) in variants {

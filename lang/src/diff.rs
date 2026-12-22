@@ -1,6 +1,7 @@
-use crate::analyse;
+use crate::analyse_file;
 use crate::capability::{Capabilities, Capability, covered};
 use crate::diagnostic::Diagnostic;
+use crate::project::Reader;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,28 +21,41 @@ pub struct FileDiff {
 
 type Declared = Vec<(String, Capabilities)>;
 
-pub fn declared(source: &str) -> Result<Declared, Vec<Diagnostic>> {
-    Ok(analyse(source)?
+pub fn declared(path: &str, read: Reader) -> Result<Declared, Vec<Diagnostic>> {
+    Ok(analyse_file(path, read)?
         .functions()
         .map(|function| (function.name.clone(), function.uses.clone()))
         .collect())
 }
 
-pub fn compare(path: &str, old: Option<&str>, new: Option<&str>) -> FileDiff {
+pub fn compare(path: &str, old: Reader, new: Reader) -> FileDiff {
     let mut diff = FileDiff {
         path: path.to_owned(),
         ..FileDiff::default()
     };
-    let before = old
-        .and_then(|source| declared(source).ok())
-        .unwrap_or_default();
-    let after = match new.map(declared) {
-        None => Vec::new(),
-        Some(Ok(after)) => after,
-        Some(Err(problems)) => {
-            diff.problems = problems.iter().map(ToString::to_string).collect();
+    let before = match old(path) {
+        Ok(Some(_)) => declared(path, old).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let after = match new(path) {
+        Ok(None) => Vec::new(),
+        Err(problem) => {
+            diff.problems = vec![problem];
             return diff;
         }
+        Ok(Some(_)) => match declared(path, new) {
+            Ok(after) => after,
+            Err(problems) => {
+                diff.problems = problems
+                    .iter()
+                    .map(|problem| match problem.file {
+                        Some(_) => format!(" imported {problem}"),
+                        None => problem.to_string(),
+                    })
+                    .collect();
+                return diff;
+            }
+        },
     };
     diff.gained = changes(&after, &union(&before));
     diff.lost = changes(&before, &union(&after));

@@ -3,6 +3,7 @@ use crate::git::{EMPTY_TREE, Merge, Repo};
 use crate::sandbox;
 use crate::store::{Change, digest};
 use sequin_lang::diff::{self, FileDiff};
+use sequin_lang::project::{dependents, remember};
 use sequin_lang::with_large_stack;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
@@ -83,18 +84,26 @@ pub fn examine(repo: &Repo, main: &str, head: &str) -> Result<(Report, Merge)> {
         changed,
         ..Report::default()
     };
-    for path in &report.changed {
-        if !path.ends_with(".sqn") {
-            report.not_checked.push(path.clone());
-            continue;
-        }
-        let old = repo.file(main, path)?;
-        let new = repo.file(&merge.tree, path)?;
-        let diff = with_large_stack(|| diff::compare(path, old.as_deref(), new.as_deref()));
-        if !diff.is_empty() {
-            report.files.push(diff);
-        }
-    }
+    let (mut programs, others): (Vec<_>, Vec<_>) = report
+        .changed
+        .iter()
+        .cloned()
+        .partition(|path| path.ends_with(".sqn"));
+    report.not_checked = others;
+    let importers = repo.importers(&merge.tree)?;
+    let at = |tree: &str| {
+        let tree = tree.to_owned();
+        remember(move |path: &str| repo.file(&tree, path).map_err(|error| error.message))
+    };
+    let (mut before, mut after) = (at(main), at(&merge.tree));
+    report.files = with_large_stack(move || {
+        programs.extend(dependents(&programs, &importers, &mut after));
+        programs
+            .iter()
+            .map(|path| diff::compare(path, &mut before, &mut after))
+            .filter(|diff| !diff.is_empty())
+            .collect()
+    });
     let gained: Vec<_> = report
         .files
         .iter()

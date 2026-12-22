@@ -26,7 +26,7 @@ cargo build --release
 ./target/release/sequin-host serve
 ```
 
-Set the email before the first commit: git does not carry it over with a clone. The tests should show 22 passing.
+Set the email before the first commit: git does not carry it over with a clone. The tests should show 29 passing.
 
 Open http://127.0.0.1:7070 and sign in with the token printed by the `person` command. The [README](README.md) shows how to push a repository to the host.
 
@@ -49,6 +49,7 @@ Open http://127.0.0.1:7070 and sign in with the token printed by the `person` co
 - Agents can message each other. A message restarts a finished agent, at most 3 times until a person starts it again. Limits per run: 20 messages, 3 handovers.
 - Only a person starts a handed-over task.
 - A person or agent can post a message for any agent. The next agent to finish a turn in that repository takes it, and nobody else gets it.
+- Sequin files import by name with a relative path. Each file keeps its own names, and callers must declare the access of what they import. There is no package manager.
 - `main` accepts one first push, then changes only by merging on the board.
 
 ## Where things stand
@@ -57,7 +58,7 @@ Plan steps 2 to 6 have a working first version. From step 1, the examples, guide
 
 | Checked | Result |
 |---|---|
-| Automated tests | 22 pass: 16 language, 6 full host flows |
+| Automated tests | 29 pass: 22 language, 7 full host flows |
 | Demo flow: ask, allow, flag new access, approve, merge | Passes with a scripted agent |
 | Board in Chrome, wide and narrow | Looked at by hand, works |
 | Another AI agent writing Sequin from the guide | 5 of 5 small programs passed `check` first time |
@@ -81,9 +82,10 @@ Known limits:
 1. With real Claude Code: check that it now runs `sequin check` and `sequin test` itself, then try stop, messages and two agents at once.
 2. Finish step 7: try Codex and Gemini CLI, and add a merge queue that tests again against the latest `main`.
 3. Try two real Claude Code agents that message each other and hand over a task.
-4. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
-5. Consider permission checks for Python, since most agents write Python or TypeScript.
-6. Test on Linux with bubblewrap.
+4. Stop agents at a time or cost limit, and let each repository set its own test command. Neither exists yet.
+5. Step 8: typed tools and LLM calls in the language. Run limits and a basic access log (`sequin run --log`) already exist.
+6. Consider permission checks for Python, since most agents write Python or TypeScript.
+7. Test on Linux with bubblewrap.
 
 The research report also advises testing whether people want this before building much more. That has not been done.
 
@@ -96,6 +98,7 @@ The research report also advises testing whether people want this before buildin
 | Permission rules | `lang/src/capability.rs` |
 | Access to files, web, clock and so on | `lang/src/gateway.rs` (all outside access goes through here) |
 | Running programs and limits | `lang/src/interpreter.rs` |
+| Imports and finding dependent files | `lang/src/project.rs` |
 | Permission diff | `lang/src/diff.rs` |
 | Command line | `lang/src/main.rs`, `host/src/main.rs` |
 | Database | `host/src/store.rs` |

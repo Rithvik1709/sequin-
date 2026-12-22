@@ -159,6 +159,17 @@ impl Repo {
         ])?))
     }
 
+    pub fn importers(&self, tree: &str) -> Result<Vec<String>> {
+        let output = self.output(&["grep", "-lzF", "-e", "import", tree, "--", "*.sqn"])?;
+        match output.status.code() {
+            Some(0 | 1) => Ok(paths(&output.stdout)
+                .into_iter()
+                .filter_map(|line| Some(line.split_once(':')?.1.to_owned()))
+                .collect()),
+            _ => Err(Error::internal(text(&output.stderr))),
+        }
+    }
+
     pub fn patch(&self, old: &str, new: &str) -> Result<String> {
         const LIMIT: usize = 400_000;
         let mut patch = self.run(&[
