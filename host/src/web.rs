@@ -3,7 +3,7 @@ use crate::error::{Error, Result};
 use crate::git::Repo;
 use crate::review::{blockers, needs_approval};
 use crate::runner::{self, Order};
-use crate::store::{Change, DAY, Identity, Owner, Task, now, valid_name};
+use crate::store::{Change, DAY, Identity, Limits, Owner, Task, now, valid_name};
 use crate::team;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -286,7 +286,7 @@ fn column(task: Option<&Task>, change: Option<&Change>, asking: bool) -> &'stati
         Some("todo" | "stopped") => return "todo",
         Some("working") if asking => return "needs_you",
         Some("working") => return "working",
-        Some("failed") => return "needs_you",
+        Some("failed" | "limit") => return "needs_you",
         Some("handed_over") => return "closed",
         _ => {}
     }
@@ -364,6 +364,7 @@ async fn board(
             "key": format!("task-{}", task.id),
             "column": column(Some(task), change, !questions.is_empty()),
             "task": task,
+            "limits": app.limits(task),
             "questions": questions,
             "message": messages.iter().find(|message| message.from_task == task.id || message.to_task == task.id),
             "picked_up": posts.iter().find(|post| post.task == Some(task.id)),
@@ -394,6 +395,7 @@ async fn board(
         "posts": posts.iter().filter(|post| post.task.is_none()).collect::<Vec<_>>(),
         "open_changes": waiting_reviews(&app)?,
         "review_limit": app.review_limit,
+        "limits": app.limits,
         "sandboxed": app.agent_sandbox.is_some(),
     })))
 }
@@ -441,6 +443,8 @@ struct NewTask {
     agent: String,
     title: String,
     prompt: String,
+    max_minutes: Option<f64>,
+    max_cost: Option<f64>,
 }
 
 async fn add_task(State(app): State<Shared>, Json(body): Json<NewTask>) -> Result<Json<Value>> {
@@ -450,9 +454,11 @@ async fn add_task(State(app): State<Shared>, Json(body): Json<NewTask>) -> Resul
             "give the task a one-line title of up to 200 characters",
         ));
     }
+    Limits::check(body.max_minutes, body.max_cost)?;
     let id = app
         .store
         .add_task(&body.repo, &body.agent, title, body.prompt.trim())?;
+    app.store.set_limits(id, body.max_minutes, body.max_cost)?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -480,7 +486,7 @@ fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
             "{waiting} changes are waiting for you. Merge or close one before starting more work."
         )));
     }
-    app.store.reset_wakes(id)?;
+    app.store.renew_allowance(id)?;
     runner::start(app, id, message)
 }
 

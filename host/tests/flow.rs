@@ -777,3 +777,169 @@ fn changing_a_shared_file_rechecks_the_programs_that_import_it() {
         );
     }
 }
+
+#[test]
+fn agents_stop_at_their_time_and_cost_limits() {
+    let host = Host::start("9");
+    host.seed();
+    let add = |title: &str, prompt: &str, minutes: Value, cost: Value| {
+        let task = json!({
+            "repo": "app", "agent": "scripted", "title": title, "prompt": prompt,
+            "max_minutes": minutes, "max_cost": cost
+        });
+        host.post("/api/tasks", task)["id"].as_i64().unwrap()
+    };
+    let start = |id: i64| host.post(&format!("/api/tasks/{id}/start"), json!({}));
+    let message = |id: i64, text: &str| {
+        host.post(&format!("/api/tasks/{id}/message"), json!({ "text": text }))
+    };
+    let said = |id: i64, text: &str| {
+        let events = host.get(&format!("/api/tasks/{id}"))["events"].to_string();
+        assert!(events.contains(text), "`{text}` is missing from {events}");
+    };
+    let limited = |card: &Value| card["task"]["status"] == "limit";
+    let key = |id: i64| format!("task-{id}");
+
+    for (minutes, cost) in [
+        (json!(0), json!(1)),
+        (json!(5), json!(-1)),
+        (json!(2000), json!(1)),
+    ] {
+        let task = json!({
+            "repo": "app", "agent": "scripted", "title": "x", "prompt": "",
+            "max_minutes": minutes, "max_cost": cost
+        });
+        assert_eq!(host.try_post("/api/tasks", task).0, 400);
+    }
+
+    let spender = add(
+        "Spender",
+        "BUDGET budget-is\nWRITE half.txt half\nSPEND 1.5\nSLEEP 2\nWRITE rest.txt rest\nSPEND 0.3",
+        Value::Null,
+        json!(1),
+    );
+    start(spender);
+    host.wait(&key(spender), |card| card["task"]["status"] == "working");
+    message(spender, "WRITE late.txt late");
+    let stopped = host.wait(&key(spender), limited);
+    assert_eq!(stopped["column"], "needs_you");
+    assert_eq!(stopped["limits"], json!({ "minutes": 30.0, "cost": 1.0 }));
+    let note = stopped["task"]["note"].as_str().unwrap();
+    assert!(note.contains("spending 1.50. Its limit is 1.00."), "{note}");
+    assert!(stopped["change"].is_null());
+    said(spender, "budget-is 1.0");
+
+    let ended = add(
+        "Ended",
+        "WRITE done.txt done\nSPEND 3",
+        Value::Null,
+        json!(2),
+    );
+    start(ended);
+    let ended_card = host.wait(&key(ended), in_column("review"));
+    assert_eq!(ended_card["task"]["cost"], 3.0);
+    let waker = add(
+        "Waker",
+        &format!("WRITE k.txt k\nTOOL send_message {{\"task\": {ended}, \"text\": \"more\"}}"),
+        Value::Null,
+        Value::Null,
+    );
+    start(waker);
+    host.wait(&key(waker), in_column("review"));
+    said(waker, "when a person starts it");
+
+    let slow = add(
+        "Slow",
+        "ASK Hold\nWRITE a.txt a\nSLEEP 9",
+        json!(0.025),
+        Value::Null,
+    );
+    start(slow);
+    let asked = host.wait(&key(slow), |card| card["questions"][0].is_object());
+    std::thread::sleep(Duration::from_millis(2000));
+    let still = host.wait(&key(slow), |_| true);
+    assert_eq!(still["task"]["status"], "working", "{still:#}");
+    host.post(
+        &format!("/api/tasks/{slow}/answer"),
+        json!({ "question": asked["questions"][0]["id"], "option": "yes" }),
+    );
+    let stopped = host.wait(&key(slow), limited);
+    let note = stopped["task"]["note"].as_str().unwrap();
+    assert!(note.contains("after 0.025 minutes of work"), "{note}");
+    assert!(stopped["task"]["used_minutes"].as_f64().unwrap() >= 0.025);
+    let kept = host.folder.path().join(format!("data/work/{slow}/a.txt"));
+    assert!(kept.exists());
+
+    let sum = add("Sum", "WRITE s.txt s\nSPEND 0.6", Value::Null, json!(1));
+    start(sum);
+    host.wait(&key(sum), in_column("review"));
+    message(sum, "SAY again");
+    let twice = host.wait(&key(sum), |card| {
+        card["task"]["cost"] == 1.2 && card["column"] == "review"
+    });
+    assert_eq!(twice["task"]["used_cost"], 0.6);
+}
+
+#[test]
+fn messages_survive_a_limit_and_old_data_still_opens() {
+    let host = Host::start("9");
+    host.seed();
+    for (cost, text) in [(0.02, "ASK Later"), (0.5, "ASK Later\nSPEND 1\nSLEEP 9")] {
+        let task = json!({
+            "repo": "app", "agent": "scripted", "title": "Cut short",
+            "prompt": "WRITE a.txt a\nASK Hold", "max_cost": cost
+        });
+        let id = host.post("/api/tasks", task)["id"].as_i64().unwrap();
+        let answer = |title: &str| {
+            let card = host.wait(&format!("task-{id}"), |card| {
+                card["questions"][0]["title"] == title
+            });
+            host.post(
+                &format!("/api/tasks/{id}/answer"),
+                json!({ "question": card["questions"][0]["id"], "option": "yes" }),
+            );
+        };
+        host.post(&format!("/api/tasks/{id}/start"), json!({}));
+        host.wait(&format!("task-{id}"), |card| {
+            card["questions"][0].is_object()
+        });
+        host.post(&format!("/api/tasks/{id}/message"), json!({ "text": text }));
+        answer("Hold");
+        if cost > 0.1 {
+            answer("Later");
+        }
+        host.wait(&format!("task-{id}"), |card| {
+            card["task"]["status"] == "limit"
+        });
+        host.post(&format!("/api/tasks/{id}/start"), json!({}));
+        answer("Hold");
+        answer("Later");
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("sequin.db");
+    let store = sequin_host::store::Store::open(&path).unwrap();
+    store.add_repo("app").unwrap();
+    store.add_agent("old", &["x".to_owned()]).unwrap();
+    let id = store.add_task("app", "old", "Before", "").unwrap();
+    drop(store);
+    let database = rusqlite::Connection::open(&path).unwrap();
+    for column in [
+        "max_minutes",
+        "max_cost",
+        "used_minutes",
+        "used_cost",
+        "pending",
+    ] {
+        database
+            .execute(&format!("ALTER TABLE tasks DROP COLUMN {column}"), [])
+            .unwrap();
+    }
+    drop(database);
+    for _ in 0..2 {
+        let store = sequin_host::store::Store::open(&path).unwrap();
+        let task = store.task(id).unwrap();
+        assert_eq!((task.title.as_str(), task.max_cost), ("Before", None));
+        assert_eq!(task.used_cost, 0.0);
+    }
+}

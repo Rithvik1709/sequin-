@@ -27,6 +27,14 @@ git push sequin main
 
 Create a task on the board to start an agent. It works in its own copy, on its own branch.
 
+## Limits on agents
+
+An agent stops after 30 minutes of work or at a cost of $5, whichever comes first. Its work is kept, the card moves to "Needs you", and "Continue" gives it the same allowance again. Set other limits in "New task", or change the defaults with `sequin-host serve --task-minutes 60 --task-cost 10`.
+
+- Time spent waiting for your answer does not count.
+- Agents that wake each other share the allowance. Only a person can renew it.
+- The time limit works for every agent. The cost limit needs an agent that reports its cost, which Claude Code does. The cost is that agent's own estimate, not your bill, and it can go slightly over.
+
 ## Agents working together
 
 Every running agent gets five tools: `team` shows who is working on what, `send_message` and `read_messages` let agents talk, `pick_up` takes a message posted for any agent, and `hand_over` creates a task for another agent. You see the messages on the cards.

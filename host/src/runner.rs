@@ -1,7 +1,7 @@
 use crate::app::{Shared, sync};
 use crate::error::{Error, Result};
 use crate::sandbox::agent_command;
-use crate::store::{DAY, Owner, Task};
+use crate::store::{DAY, Limits, Owner, Task};
 use crate::{team, tools};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
@@ -81,6 +81,54 @@ pub struct Choice {
 enum End {
     Finished,
     Stopped,
+    Limited { note: String, unread: Vec<String> },
+}
+
+struct Outcome {
+    status: &'static str,
+    note: String,
+    pending: String,
+}
+
+impl Outcome {
+    fn new(status: &'static str, note: impl Into<String>) -> Self {
+        Self {
+            status,
+            note: note.into(),
+            pending: String::new(),
+        }
+    }
+}
+
+struct Clock {
+    used: Duration,
+    allowed: Duration,
+    since: Option<Instant>,
+}
+
+impl Clock {
+    fn new(used_minutes: f64, limits: Limits) -> Self {
+        Self {
+            used: Duration::from_secs_f64(used_minutes * 60.0),
+            allowed: Duration::from_secs_f64(limits.minutes * 60.0),
+            since: Some(Instant::now()),
+        }
+    }
+
+    fn pause(&mut self) {
+        if let Some(since) = self.since.take() {
+            self.used += since.elapsed();
+        }
+    }
+
+    fn resume(&mut self) {
+        self.since.get_or_insert_with(Instant::now);
+    }
+
+    fn runs_out(&self) -> Option<Instant> {
+        self.since
+            .map(|since| since + self.allowed.saturating_sub(self.used))
+    }
 }
 
 pub fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
@@ -117,15 +165,16 @@ pub fn start(app: &Shared, id: i64, message: Option<String>) -> Result<()> {
     tokio::spawn(async move {
         let outcome = work(&app, &task, &command, message, orders).await;
         app.runs().remove(&id);
-        let (status, note) = match outcome {
-            Ok((status, note)) => (status, note),
-            Err(error) => ("failed", error.message),
-        };
+        let Outcome {
+            status,
+            note,
+            pending,
+        } = outcome.unwrap_or_else(|error| Outcome::new("failed", error.message));
         let _ = app.store.revoke_task_tokens(id);
         let _ = app
             .store
             .add_event(id, "status", &format!("{status} {note}"));
-        if let Err(error) = app.store.end_task(id, status, &note) {
+        if let Err(error) = app.store.end_task(id, status, &note, &pending) {
             eprintln!("could not record the end of task {id}: {}", error.message);
         }
         if status == "done" && app.store.has_unread(id).unwrap_or_default() {
@@ -141,7 +190,7 @@ async fn work(
     command: &[String],
     message: Option<String>,
     orders: UnboundedReceiver<Order>,
-) -> Result<(&'static str, String)> {
+) -> Result<Outcome> {
     let folder = app.data.join("work").join(task.id.to_string());
     std::fs::create_dir_all(&folder)?;
     let token = app.store.issue_token(Owner::Task(task.id), DAY)?;
@@ -167,13 +216,37 @@ async fn work(
     app.store.set_step(task.id, "Copying the repository")?;
     workspace.script(PREPARE).await?;
     let mut session = Session::open(&workspace, command, orders).await?;
-    let outcome = session.converse(first_prompt(&workspace, message)?).await;
+    let mail = app.store.unread(task.id)?;
+    let extra: Vec<String> = [Some(task.pending.clone()), message]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.is_empty())
+        .collect();
+    let letter = (!mail.is_empty()).then(|| team::letter(&mail));
+    let prompt = first_prompt(&workspace, &extra.join("\n\n"), letter.as_deref());
+    let outcome = session.converse(prompt).await;
+    session.clock.pause();
+    app.store
+        .set_used_minutes(task.id, session.clock.used.as_secs_f64() / 60.0)?;
     session.close().await;
-    if matches!(outcome?, End::Stopped) {
-        return Ok((
-            "stopped",
-            "You stopped this agent. Its work so far is kept.".to_owned(),
-        ));
+    match outcome? {
+        End::Finished => {}
+        End::Stopped => {
+            return Ok(Outcome::new(
+                "stopped",
+                "You stopped this agent. Its work so far is kept.",
+            ));
+        }
+        End::Limited { note, unread } => {
+            let pending: Vec<_> = extra.into_iter().chain(letter).chain(unread).collect();
+            return Ok(Outcome {
+                status: "limit",
+                note: format!(
+                    "{note} Its work so far is kept. Continue to give it the same allowance again."
+                ),
+                pending: pending.join("\n\n"),
+            });
+        }
     }
     app.store.set_step(task.id, "Pushing the change")?;
     if workspace.script(FINISH).await? == NOTHING_TO_PUSH {
@@ -185,34 +258,39 @@ async fn work(
             .map(|(next, _, _)| next)
             .max();
         if let Some(next) = next {
-            return Ok(("handed_over", format!("Handed over to task {next}.")));
+            return Ok(Outcome::new(
+                "handed_over",
+                format!("Handed over to task {next}."),
+            ));
         }
-        return Ok((
+        return Ok(Outcome::new(
             "failed",
-            "The agent finished without changing any files.".to_owned(),
+            "The agent finished without changing any files.",
         ));
     }
     app.store.set_step(task.id, "Checking the change")?;
     sync(app, &task.repo).await?;
-    Ok(("done", String::new()))
+    Ok(Outcome::new("done", ""))
 }
 
-fn first_prompt(workspace: &Workspace, message: Option<String>) -> Result<String> {
+fn first_prompt(workspace: &Workspace, extra: &str, letter: Option<&str>) -> String {
     let task = workspace.task;
     let mut prompt = format!(
         "{}\n\n{}\n\nWork only inside this folder. Do not push; your work is committed and pushed for you when you finish.",
         task.title, task.prompt
     );
-    if let Some(message) = message {
+    if task.status == "limit" {
+        prompt.push_str("\n\nYou worked on this task before and were stopped partway at a time or cost limit. This folder holds that work. Look at what is already done, then finish the rest.");
+    }
+    if !extra.is_empty() {
         prompt.push_str(&format!(
-            "\n\nThis folder already holds earlier work on this task. New instructions:\n{message}"
+            "\n\nThis folder already holds earlier work on this task. New instructions:\n{extra}"
         ));
     }
     prompt.push_str("\n\nOther agents may be working in this repository. Use the `sequin` tools when it helps: `team` shows who is working on what, `send_message` and `read_messages` let you coordinate, `pick_up` takes a message posted for any agent, and `hand_over` creates a task for another agent. If you expect to edit something others may also be editing, check `team` first.");
-    let mail = workspace.app.store.unread(task.id)?;
-    if !mail.is_empty() {
+    if let Some(letter) = letter {
         prompt.push_str("\n\n");
-        prompt.push_str(&team::letter(&mail));
+        prompt.push_str(letter);
     }
     let mentions = format!("{} {}", task.title, task.prompt).to_lowercase();
     let uses_sequin = mentions.contains("sequin")
@@ -225,7 +303,7 @@ fn first_prompt(workspace: &Workspace, message: Option<String>) -> Result<String
         prompt.push_str("\n\nSequin files end in .sqn. The `sequin` command is installed: before you finish, run `sequin check FILE` and `sequin test FILE` on each one you changed and fix what they report. This is the whole language:\n\n");
         prompt.push_str(LANGUAGE_GUIDE);
     }
-    Ok(prompt)
+    prompt
 }
 
 struct Workspace<'a> {
@@ -291,6 +369,12 @@ struct Session<'a> {
     session: Option<String>,
     next_id: i64,
     stop_at: Option<Instant>,
+    clock: Clock,
+    limits: Limits,
+    cost_before: f64,
+    used_before: f64,
+    session_cost: f64,
+    limit: Option<String>,
 }
 
 impl<'a> Session<'a> {
@@ -340,6 +424,7 @@ impl<'a> Session<'a> {
                 }
             }
         });
+        let limits = workspace.app.limits(workspace.task);
         Ok(Self {
             app: workspace.app,
             task: workspace.task.id,
@@ -357,6 +442,12 @@ impl<'a> Session<'a> {
             session: None,
             next_id: 0,
             stop_at: None,
+            clock: Clock::new(workspace.task.used_minutes, limits),
+            limits,
+            cost_before: workspace.task.cost.unwrap_or_default(),
+            used_before: workspace.task.used_cost,
+            session_cost: 0.0,
+            limit: None,
         })
     }
 
@@ -374,14 +465,22 @@ impl<'a> Session<'a> {
             .await?;
             let folder = self.folder.to_string_lossy().into_owned();
             let tools = self.tools.clone();
-            self.call("session/new", json!({ "cwd": folder, "mcpServers": tools }))
-                .await
+            let budget = self.limits.cost - self.used_before;
+            self.call(
+                "session/new",
+                json!({
+                    "cwd": folder,
+                    "mcpServers": tools,
+                    "_meta": { "claudeCode": { "options": { "maxBudgetUsd": budget } } }
+                }),
+            )
+            .await
         };
         let opened = timeout(START_TIME, begin)
             .await
             .map_err(|_| Error::internal("the agent did not start within 3 minutes"))?;
         if self.stop_at.is_some() {
-            return Ok(End::Stopped);
+            return self.cut_short(false, None).await;
         }
         let opened = opened?;
         let session = opened["sessionId"]
@@ -391,6 +490,7 @@ impl<'a> Session<'a> {
         self.session = Some(session.clone());
         self.ask_before_acting(&session, &opened["modes"]).await?;
         self.queued.push_front(prompt);
+        let mut follow_up = false;
         while let Some(text) = self.queued.pop_front() {
             self.app.store.set_step(self.task, "Thinking")?;
             let result = self
@@ -401,7 +501,8 @@ impl<'a> Session<'a> {
                 .await;
             self.flush_speech()?;
             if self.stop_at.is_some() {
-                return Ok(End::Stopped);
+                let finished = result.is_ok_and(|result| result["stopReason"] == "end_turn");
+                return self.cut_short(finished, follow_up.then_some(text)).await;
             }
             match result?["stopReason"].as_str() {
                 Some("end_turn") => {}
@@ -414,6 +515,7 @@ impl<'a> Session<'a> {
                     )));
                 }
             }
+            follow_up = true;
             while let Ok(order) = self.orders.try_recv() {
                 self.obey(order).await?;
             }
@@ -427,6 +529,34 @@ impl<'a> Session<'a> {
             }
         }
         Ok(End::Finished)
+    }
+
+    async fn cut_short(&mut self, finished: bool, current: Option<String>) -> Result<End> {
+        let Some(note) = self.limit.take() else {
+            return Ok(End::Stopped);
+        };
+        while let Ok(order) = self.orders.try_recv() {
+            self.obey(order).await?;
+        }
+        if finished && self.queued.is_empty() {
+            return Ok(End::Finished);
+        }
+        Ok(End::Limited {
+            note,
+            unread: current
+                .filter(|_| !finished)
+                .into_iter()
+                .chain(self.queued.drain(..))
+                .collect(),
+        })
+    }
+
+    async fn halt(&mut self, note: String) -> Result<()> {
+        if self.stop_at.is_none() {
+            self.limit = Some(note);
+            self.obey(Order::Stop).await?;
+        }
+        Ok(())
     }
 
     async fn ask_before_acting(&mut self, session: &str, modes: &Value) -> Result<()> {
@@ -470,6 +600,7 @@ impl<'a> Session<'a> {
             .await?;
         loop {
             let stop_at = self.stop_at;
+            let runs_out = self.clock.runs_out();
             tokio::select! {
                 message = self.lines.recv() => {
                     let Some(message) = message else {
@@ -493,6 +624,12 @@ impl<'a> Session<'a> {
                         }
                     }
                 }
+                () = async { tokio::time::sleep_until(runs_out.unwrap_or_else(Instant::now)).await }, if runs_out.is_some() && stop_at.is_none() => {
+                    self.halt(format!("Stopped after {} minutes of work, its limit.", self.limits.minutes)).await?;
+                    if self.session.is_none() {
+                        return Err(Error::internal("stopped"));
+                    }
+                }
                 () = async { tokio::time::sleep_until(stop_at.unwrap_or_else(Instant::now)).await }, if stop_at.is_some() => {
                     return Err(Error::internal("stopped"));
                 }
@@ -503,7 +640,18 @@ impl<'a> Session<'a> {
     async fn hear(&mut self, message: Value) -> Result<()> {
         let id = message.get("id").cloned();
         match (message["method"].as_str(), id) {
-            (Some("session/update"), None) => self.update(&message["params"]["update"]),
+            (Some("session/update"), None) => {
+                self.update(&message["params"]["update"])?;
+                let used = self.used_before + self.session_cost;
+                if used >= self.limits.cost {
+                    self.halt(format!(
+                        "Stopped after spending {used:.2}. Its limit is {:.2}.",
+                        self.limits.cost
+                    ))
+                    .await?;
+                }
+                Ok(())
+            }
             (Some("session/request_permission"), Some(id)) => {
                 self.ask(id, &message["params"]).await
             }
@@ -552,7 +700,13 @@ impl<'a> Session<'a> {
                     update["cost"]["amount"].as_f64(),
                     update["cost"]["currency"].as_str(),
                 ) {
-                    store.set_cost(self.task, amount, &shorten(currency, 10))?;
+                    self.session_cost = self.session_cost.max(amount);
+                    store.set_cost(
+                        self.task,
+                        self.cost_before + self.session_cost,
+                        self.used_before + self.session_cost,
+                        &shorten(currency, 10),
+                    )?;
                 }
             }
             _ => {}
@@ -601,6 +755,7 @@ impl<'a> Session<'a> {
             .store
             .add_event(self.task, "question", &question.title)?;
         self.waiting.push((question.id.clone(), id));
+        self.clock.pause();
         if let Some(run) = self.app.runs().get_mut(&self.task) {
             run.questions.push(question);
         }
@@ -624,6 +779,9 @@ impl<'a> Session<'a> {
                     return Ok(());
                 };
                 let (_, id) = self.waiting.remove(index);
+                if self.waiting.is_empty() {
+                    self.clock.resume();
+                }
                 let asked = self.app.runs().get_mut(&self.task).and_then(|run| {
                     let index = run
                         .questions

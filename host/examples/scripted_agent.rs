@@ -87,7 +87,20 @@ fn use_tool(server: &Value, name: &str, arguments: &str) -> String {
         .unwrap_or_else(|| "no reply".to_owned())
 }
 
-fn perform(input: &mut Input, tools: &Value, prompt: &str) -> &'static str {
+fn spend(amount: f64) {
+    update(json!({
+        "sessionUpdate": "usage_update", "used": 10, "size": 100,
+        "cost": { "amount": amount, "currency": "USD" }
+    }));
+}
+
+fn perform(
+    input: &mut Input,
+    tools: &Value,
+    budget: &Value,
+    spent: &mut f64,
+    prompt: &str,
+) -> &'static str {
     for line in prompt.lines() {
         let Some((word, rest)) = line.split_once(' ') else {
             continue;
@@ -135,6 +148,14 @@ fn perform(input: &mut Input, tools: &Value, prompt: &str) -> &'static str {
                     "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text }
                 }));
             }
+            "SPEND" => {
+                *spent = rest.parse().unwrap_or_default();
+                spend(*spent);
+            }
+            "BUDGET" => update(json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": format!("{rest} {budget}") }
+            })),
             "SLEEP" => std::thread::sleep(Duration::from_secs(rest.parse().unwrap_or(1))),
             "CRASH" => {
                 eprintln!("{rest}");
@@ -150,11 +171,15 @@ fn main() {
     let mut input = std::io::stdin().lock().lines();
     let mut mode = "auto".to_owned();
     let mut tools = Value::Null;
+    let mut budget = Value::Null;
+    let mut spent = 0.02;
     while let Some(message) = receive(&mut input) {
         let result = match message["method"].as_str() {
             Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
             Some("session/new") => {
                 tools = message["params"]["mcpServers"][0].clone();
+                budget =
+                    message["params"]["_meta"]["claudeCode"]["options"]["maxBudgetUsd"].clone();
                 json!({
                     "sessionId": "scripted",
                     "modes": {
@@ -179,11 +204,8 @@ fn main() {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                let reason = perform(&mut input, &tools, &prompt);
-                update(json!({
-                    "sessionUpdate": "usage_update", "used": 10, "size": 100,
-                    "cost": { "amount": 0.02, "currency": "USD" }
-                }));
+                let reason = perform(&mut input, &tools, &budget, &mut spent, &prompt);
+                spend(spent);
                 json!({ "stopReason": reason })
             }
             _ => continue,

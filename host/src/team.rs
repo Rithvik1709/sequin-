@@ -98,7 +98,10 @@ pub fn pick_up(app: &App, own: &Task) -> Result<Value> {
 }
 
 pub fn wake(app: &Shared, id: i64) -> Result<bool> {
-    if app.store.task(id)?.status != "done" || !app.store.wake(id, WAKES_PER_START)? {
+    let task = app.store.task(id)?;
+    let limits = app.limits(&task);
+    let spent = task.used_minutes >= limits.minutes || task.used_cost >= limits.cost;
+    if task.status != "done" || spent || !app.store.wake(id, WAKES_PER_START)? {
         return Ok(false);
     }
     runner::start(

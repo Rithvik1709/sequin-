@@ -3,7 +3,7 @@
 use clap::{Parser, Subcommand};
 use sequin_host::app::{App, sync_later};
 use sequin_host::error::{Error, Result};
-use sequin_host::store::{DAY, Owner, Store, valid_name};
+use sequin_host::store::{DAY, Limits, Owner, Store, valid_name};
 use sequin_host::{git, sandbox, team, tools, web};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -57,6 +57,18 @@ enum Command {
             help = "Pause new work when this many changes are open"
         )]
         review_limit: usize,
+        #[arg(
+            long,
+            default_value_t = 30.0,
+            help = "Stop an agent after this many minutes of work, unless its task says otherwise"
+        )]
+        task_minutes: f64,
+        #[arg(
+            long,
+            default_value_t = 5.0,
+            help = "Stop an agent at this cost in dollars, unless its task says otherwise"
+        )]
+        task_cost: f64,
         #[arg(long, help = "Run agents without the file sandbox")]
         unsandboxed_agents: bool,
     },
@@ -139,8 +151,15 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Serve {
             port,
             review_limit,
+            task_minutes,
+            task_cost,
             unsandboxed_agents,
         } => {
+            Limits::check(Some(task_minutes), Some(task_cost))?;
+            let limits = Limits {
+                minutes: task_minutes,
+                cost: task_cost,
+            };
             let agent_sandbox = if unsandboxed_agents {
                 None
             } else {
@@ -155,7 +174,14 @@ async fn run(cli: Cli) -> Result<()> {
             store.interrupt_all()?;
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
             let port = listener.local_addr()?.port();
-            let app = Arc::new(App::new(store, data, port, review_limit, agent_sandbox));
+            let app = Arc::new(App::new(
+                store,
+                data,
+                port,
+                review_limit,
+                limits,
+                agent_sandbox,
+            ));
             for repo in app.store.repos()? {
                 sync_later(&app, &repo);
             }

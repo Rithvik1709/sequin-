@@ -17,6 +17,8 @@ Sequin limits and shows what agent-written code can reach. It does not make that
 
 A change to a shared Sequin file also rechecks every program that imports it, so new access or a break there blocks the merge.
 
+Each agent has a time and a cost limit, counted from when a person starts it. Agents that never report a cost are only held by the time limit, and an agent that reports late can go over its cost limit before the host sees it.
+
 Each run may send 20 messages and hand over 3 tasks. Messages can restart a finished agent 3 times, then a person has to. A person starts every handed-over task.
 - **`main`** accepts one first push. After that it changes only by merging on the board.
 - **The host** listens on this computer only.

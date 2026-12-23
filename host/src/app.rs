@@ -3,7 +3,7 @@ use crate::git::{MAIN, Repo};
 use crate::review::{self, blockers};
 use crate::runner::Run;
 use crate::sandbox::Sandbox;
-use crate::store::Store;
+use crate::store::{Limits, Store, Task};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,6 +15,7 @@ pub struct App {
     pub data: PathBuf,
     pub port: u16,
     pub review_limit: usize,
+    pub limits: Limits,
     pub agent_sandbox: Option<Sandbox>,
     pub reviews: tokio::sync::Mutex<()>,
     runs: Mutex<HashMap<i64, Run>>,
@@ -28,6 +29,7 @@ impl App {
         data: PathBuf,
         port: u16,
         review_limit: usize,
+        limits: Limits,
         agent_sandbox: Option<Sandbox>,
     ) -> Self {
         Self {
@@ -35,6 +37,7 @@ impl App {
             data,
             port,
             review_limit,
+            limits,
             agent_sandbox,
             reviews: tokio::sync::Mutex::new(()),
             runs: Mutex::default(),
@@ -43,6 +46,13 @@ impl App {
 
     pub fn runs(&self) -> MutexGuard<'_, HashMap<i64, Run>> {
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn limits(&self, task: &Task) -> Limits {
+        Limits {
+            minutes: task.max_minutes.unwrap_or(self.limits.minutes),
+            cost: task.max_cost.unwrap_or(self.limits.cost),
+        }
     }
 
     pub fn repo(&self, name: &str) -> Result<Repo> {

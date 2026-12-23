@@ -139,8 +139,9 @@ function question(task, asked) {
 function cardActions(card) {
   const { task, change, column } = card;
   const actions = [];
-  if (task && ["todo", "stopped", "failed"].includes(task.status)) {
-    actions.push(button(task.status === "todo" ? "Start" : "Try again", () => request(`/api/tasks/${task.id}/start`, {}), "primary"));
+  if (task && ["todo", "stopped", "failed", "limit"].includes(task.status)) {
+    const label = { todo: "Start", limit: "Continue" }[task.status] ?? "Try again";
+    actions.push(button(label, () => request(`/api/tasks/${task.id}/start`, {}), "primary"));
   }
   if (task?.status === "working") {
     actions.push(button("Stop", () => request(`/api/tasks/${task.id}/stop`, {}), "danger"));
@@ -169,6 +170,9 @@ function renderCard(card) {
     make("p", { className: "meta" }, facts.filter(Boolean).join(" · "), elapsed),
     card.handed_over_by
       ? make("p", { className: "meta", textContent: `Handed over by ${card.handed_over_by.agent} (task ${card.handed_over_by.task})` })
+      : null,
+    ["todo", "working", "limit"].includes(task?.status)
+      ? make("p", { className: "meta", textContent: `Stops after ${plural(card.limits.minutes, "minute")} of work or $${card.limits.cost}` })
       : null,
     task?.step ? make("p", { textContent: task.step }) : null,
     task?.note ? make("p", { className: task.status === "failed" ? "bad" : "muted", textContent: task.note }) : null,
@@ -268,7 +272,9 @@ function summarise() {
 }
 
 function fillChoices() {
-  const { repos, agents } = state.board;
+  const { repos, agents, limits } = state.board;
+  element("task-dialog").querySelector("[name=max_minutes]").placeholder = limits.minutes;
+  element("task-dialog").querySelector("[name=max_cost]").placeholder = limits.cost;
   for (const [name, options] of [["repo", repos], ["agent", agents.map((agent) => agent.name)]]) {
     const select = document.querySelector(`#task-dialog select[name="${name}"]`);
     const current = [...select.options].map((option) => option.value);
@@ -540,6 +546,9 @@ for (const form of document.querySelectorAll("form[data-action]")) {
     const values = Object.fromEntries(new FormData(form));
     const startNow = values.start === "on";
     delete values.start;
+    for (const name of ["max_minutes", "max_cost"]) {
+      if (name in values) values[name] = values[name] ? Number(values[name]) : null;
+    }
     if ("command" in values) {
       values.command = values.command.split("\n").map((word) => word.trim()).filter(Boolean);
     }

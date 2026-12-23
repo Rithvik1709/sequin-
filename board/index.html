@@ -54,6 +54,11 @@
       <label>Repository <select name="repo" required></select></label>
       <label>Agent <select name="agent" required></select></label>
     </div>
+    <div class="pair">
+      <label>Stop after (minutes) <input name="max_minutes" type="number" min="1" max="1440" step="1" inputmode="numeric"></label>
+      <label>Stop at cost ($) <input name="max_cost" type="number" min="0.01" max="1000" step="0.01" inputmode="decimal"></label>
+    </div>
+    <p class="hint">Time spent waiting for your answer does not count.</p>
     <label class="check"><input type="checkbox" name="start" checked> Start right away</label>
     <p class="error" role="alert"></p>
     <footer><button type="button" data-close>Cancel</button><button class="primary">Create task</button></footer>

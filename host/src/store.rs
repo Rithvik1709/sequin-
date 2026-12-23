@@ -82,7 +82,17 @@ CREATE TABLE IF NOT EXISTS handovers (
 );
 ";
 
+const TASK_ADDITIONS: [(&str, &str); 5] = [
+    ("max_minutes", "REAL"),
+    ("max_cost", "REAL"),
+    ("used_minutes", "REAL NOT NULL DEFAULT 0"),
+    ("used_cost", "REAL NOT NULL DEFAULT 0"),
+    ("pending", "TEXT NOT NULL DEFAULT ''"),
+];
+
 pub const DAY: i64 = 86_400;
+pub const MOST_MINUTES: f64 = 1440.0;
+pub const MOST_COST: f64 = 1000.0;
 
 pub struct Store {
     connection: Mutex<Connection>,
@@ -93,6 +103,26 @@ pub struct Agent {
     pub id: i64,
     pub name: String,
     pub command: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Limits {
+    pub minutes: f64,
+    pub cost: f64,
+}
+
+impl Limits {
+    pub fn check(minutes: Option<f64>, cost: Option<f64>) -> Result<()> {
+        let within =
+            |value: Option<f64>, most| value.is_none_or(|value| value > 0.0 && value <= most);
+        if within(minutes, MOST_MINUTES) && within(cost, MOST_COST) {
+            Ok(())
+        } else {
+            Err(Error::invalid(format!(
+                "limits must be above 0, up to {MOST_MINUTES} minutes and a cost of {MOST_COST}"
+            )))
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -109,6 +139,12 @@ pub struct Task {
     pub currency: Option<String>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    pub max_minutes: Option<f64>,
+    pub max_cost: Option<f64>,
+    pub used_minutes: f64,
+    pub used_cost: f64,
+    #[serde(skip)]
+    pub pending: String,
 }
 
 impl Task {
@@ -204,7 +240,8 @@ pub fn valid_name(name: &str) -> Result<&str> {
     }
 }
 
-const TASK_COLUMNS: &str = "SELECT tasks.id, repos.name, agents.name, title, prompt, status, step, note, cost, currency, started_at, finished_at
+const TASK_COLUMNS: &str = "SELECT tasks.id, repos.name, agents.name, title, prompt, status, step, note, cost, currency, started_at, finished_at,
+    max_minutes, max_cost, used_minutes, used_cost, pending
     FROM tasks JOIN repos ON repos.id = repo_id JOIN agents ON agents.id = agent_id";
 
 fn task(row: &Row) -> rusqlite::Result<Task> {
@@ -221,6 +258,11 @@ fn task(row: &Row) -> rusqlite::Result<Task> {
         currency: row.get(9)?,
         started_at: row.get(10)?,
         finished_at: row.get(11)?,
+        max_minutes: row.get(12)?,
+        max_cost: row.get(13)?,
+        used_minutes: row.get(14)?,
+        used_cost: row.get(15)?,
+        pending: row.get(16)?,
     })
 }
 
@@ -268,6 +310,16 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
         connection.execute_batch(SCHEMA)?;
+        for (name, kind) in TASK_ADDITIONS {
+            let known: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1)",
+                [name],
+                |row| row.get(0),
+            )?;
+            if !known {
+                connection.execute(&format!("ALTER TABLE tasks ADD COLUMN {name} {kind}"), [])?;
+            }
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -420,10 +472,10 @@ impl Store {
         Ok(changed == 1)
     }
 
-    pub fn end_task(&self, id: i64, status: &str, note: &str) -> Result<()> {
+    pub fn end_task(&self, id: i64, status: &str, note: &str, pending: &str) -> Result<()> {
         self.lock().execute(
-            "UPDATE tasks SET status = ?2, note = ?3, step = '', finished_at = ?4 WHERE id = ?1",
-            params![id, status, note, now()],
+            "UPDATE tasks SET status = ?2, note = ?3, step = '', finished_at = ?4, pending = ?5 WHERE id = ?1",
+            params![id, status, note, now(), pending],
         )?;
         Ok(())
     }
@@ -447,10 +499,26 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_cost(&self, id: i64, amount: f64, currency: &str) -> Result<()> {
+    pub fn set_limits(&self, id: i64, minutes: Option<f64>, cost: Option<f64>) -> Result<()> {
         self.lock().execute(
-            "UPDATE tasks SET cost = ?2, currency = ?3 WHERE id = ?1",
-            params![id, amount, currency],
+            "UPDATE tasks SET max_minutes = ?2, max_cost = ?3 WHERE id = ?1",
+            params![id, minutes, cost],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_used_minutes(&self, id: i64, minutes: f64) -> Result<()> {
+        self.lock().execute(
+            "UPDATE tasks SET used_minutes = ?2 WHERE id = ?1",
+            params![id, minutes],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_cost(&self, id: i64, amount: f64, used: f64, currency: &str) -> Result<()> {
+        self.lock().execute(
+            "UPDATE tasks SET cost = ?2, currency = ?3, used_cost = ?4 WHERE id = ?1",
+            params![id, amount, currency, used],
         )?;
         Ok(())
     }
@@ -515,9 +583,13 @@ impl Store {
         Ok(changed == 1)
     }
 
-    pub fn reset_wakes(&self, task: i64) -> Result<()> {
-        self.lock()
-            .execute("DELETE FROM wakes WHERE task_id = ?1", [task])?;
+    pub fn renew_allowance(&self, task: i64) -> Result<()> {
+        let db = self.lock();
+        db.execute("DELETE FROM wakes WHERE task_id = ?1", [task])?;
+        db.execute(
+            "UPDATE tasks SET used_minutes = 0, used_cost = 0 WHERE id = ?1 AND status != 'working'",
+            [task],
+        )?;
         Ok(())
     }
 
