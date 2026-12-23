@@ -233,20 +233,21 @@ fn expr(value: &Expr, level: usize) -> String {
                 UnaryOp::Negate => "-",
                 UnaryOp::Not => "!",
             };
-            format!("{symbol}{}", grouped(operand, 6, level))
+            format!("{symbol}{}", grouped(operand, 7, level))
         }
         ExprKind::Binary(op, left, right) => {
             let precedence = op.precedence();
             let left_minimum = if precedence == 3 { 4 } else { precedence };
+            let gap = if *op == BinaryOp::Range { "" } else { " " };
             format!(
-                "{} {} {}",
+                "{}{gap}{}{gap}{}",
                 grouped(left, left_minimum, level),
                 op.symbol(),
                 grouped(right, precedence + 1, level)
             )
         }
         ExprKind::Call(callee, arguments) => {
-            let callee = grouped(callee, 7, level);
+            let callee = grouped(callee, 8, level);
             wrapped(&format!("{callee}("), ")", level, |level| {
                 arguments
                     .iter()
@@ -257,8 +258,8 @@ fn expr(value: &Expr, level: usize) -> String {
                     .collect()
             })
         }
-        ExprKind::Field(object, field) => format!("{}.{field}", grouped(object, 7, level)),
-        ExprKind::Try(inner) => format!("{}?", grouped(inner, 7, level)),
+        ExprKind::Field(object, field) => format!("{}.{field}", grouped(object, 8, level)),
+        ExprKind::Try(inner) => format!("{}?", grouped(inner, 8, level)),
         ExprKind::If(condition, then, otherwise) => {
             let otherwise = otherwise
                 .as_ref()
@@ -327,9 +328,9 @@ fn wrapped(open: &str, close: &str, level: usize, items: impl Fn(usize) -> Vec<S
 fn grouped(value: &Expr, minimum: u8, level: usize) -> String {
     let precedence = match &value.kind {
         ExprKind::Binary(op, ..) => op.precedence(),
-        ExprKind::Unary(..) => 6,
-        ExprKind::Lambda(_) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(_) => 6,
-        _ => 7,
+        ExprKind::Unary(..) => 7,
+        ExprKind::Lambda(_) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(_) => 7,
+        _ => 8,
     };
     let text = expr(value, level);
     if precedence < minimum {

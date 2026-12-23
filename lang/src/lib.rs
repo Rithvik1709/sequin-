@@ -7,8 +7,10 @@ pub mod diagnostic;
 pub mod diff;
 pub mod format;
 pub mod gateway;
+pub mod helpers;
 pub mod interpreter;
 pub mod lexer;
+pub mod library;
 pub mod parser;
 pub mod project;
 pub mod server;
@@ -29,8 +31,9 @@ pub fn analyse(source: &str) -> Result<Project, Vec<Diagnostic>> {
 }
 
 pub fn analyse_file(path: &str, read: Reader) -> Result<Project, Vec<Diagnostic>> {
-    let project = project::load(path, read)?;
-    let problems = checker::check(&project);
+    let mut project = project::load(path, read)?;
+    let (problems, _, float_sums) = checker::inspect(&project);
+    project.float_sums = float_sums;
     if problems.is_empty() {
         Ok(project)
     } else {

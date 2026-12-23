@@ -15,7 +15,7 @@ const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const MARKER: &str = "sequin_wants_to_know";
 const SHOWN_OPTIONS: usize = 12;
 
-const BUILT_IN: [(&str, &str); 13] = [
+const BUILT_IN: [(&str, &str); 30] = [
     ("fs.read", "fn(path: Text) -> Result<Text, Text>"),
     ("fs.list", "fn(folder: Text) -> Result<List<Text>, Text>"),
     (
@@ -34,6 +34,41 @@ const BUILT_IN: [(&str, &str); 13] = [
     ("json.parse", "fn(text: Text) -> Result<Json, Text>"),
     ("json.quote", "fn(text: Text) -> Text"),
     ("map.empty", "fn() -> Map<T>"),
+    (
+        "fs.append",
+        "fn(path: Text, text: Text) -> Result<Unit, Text>",
+    ),
+    ("fs.exists", "fn(path: Text) -> Bool"),
+    ("fs.make_folder", "fn(path: Text) -> Result<Unit, Text>"),
+    ("fs.copy", "fn(from: Text, to: Text) -> Result<Unit, Text>"),
+    ("fs.move", "fn(from: Text, to: Text) -> Result<Unit, Text>"),
+    (
+        "http.request",
+        "fn(method: Text, address: Text, headers: Map<Text>, secrets: Map<Secret>, body: Text) -> Result<Response, Text>",
+    ),
+    ("env.secret", "fn(name: Text) -> Option<Secret>"),
+    ("clock.today", "fn() -> Date"),
+    ("json.from", "fn(value: T) -> Json"),
+    ("dates.parse", "fn(text: Text) -> Result<Date, Text>"),
+    ("dates.from_seconds", "fn(seconds: Int) -> Date"),
+    (
+        "csv.parse",
+        "fn(text: Text) -> Result<List<List<Text>>, Text>",
+    ),
+    ("csv.write", "fn(rows: List<List<Text>>) -> Text"),
+    (
+        "ai.ask",
+        "fn(model: Text, question: Text) -> Result<Text, Text>",
+    ),
+    (
+        "tools.call",
+        "fn(tool: Text, input: Json) -> Result<Json, Text>",
+    ),
+    ("progress.load", "fn(key: Text) -> Option<Json>"),
+    (
+        "progress.store",
+        "fn(key: Text, value: Json) -> Result<Unit, Text>",
+    ),
     ("print", "fn(value: T)"),
 ];
 
@@ -228,7 +263,7 @@ impl Server {
         };
         match project::load(path, &mut read) {
             Ok(project) => {
-                let (problems, notes) = checker::inspect(&project);
+                let (problems, notes, _) = checker::inspect(&project);
                 Analysis {
                     project: Some(project),
                     problems,
@@ -376,11 +411,27 @@ impl Server {
             _ => word.text.clone(),
         };
         if let Some((name, signature)) = BUILT_IN.iter().find(|(name, _)| *name == full) {
-            let action = if *name == "fs.list" { "fs.read" } else { name };
-            let needs = if ACTIONS.contains(&action) {
-                format!("\n\nNeeds `{action}` in the `uses` list.")
-            } else {
+            let actions: &[&str] = match *name {
+                "fs.list" | "fs.exists" => &["fs.read"],
+                "fs.append" | "fs.make_folder" => &["fs.write"],
+                "fs.copy" => &["fs.read", "fs.write"],
+                "fs.move" => &["fs.read", "fs.delete", "fs.write"],
+                "http.request" => &["http.get", "http.post"],
+                "env.secret" => &["env.read"],
+                "clock.today" => &["clock.now"],
+                "progress.load" | "progress.store" => &["progress.keep"],
+                other if ACTIONS.contains(&other) => std::slice::from_ref(name),
+                _ => &[],
+            };
+            let needs = if actions.is_empty() {
                 String::new()
+            } else {
+                let joined = if *name == "http.request" {
+                    "` or `"
+                } else {
+                    "`, `"
+                };
+                format!("\n\nNeeds `{}` in the `uses` list.", actions.join(joined))
             };
             return show(&format!("{name}: {signature}"), &needs);
         }

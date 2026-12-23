@@ -1,8 +1,10 @@
 use crate::ast::*;
 use crate::capability::{Capabilities, covered, list};
 use crate::checker::MODULES;
+use crate::checker::pattern_problem;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::gateway::{Gateway, Refusal};
+use crate::library::{self, order};
 use crate::project::{Project, Scope};
 use crate::value::{FunctionValue, RecordValue, Value, VariantValue};
 use std::collections::{BTreeMap, HashMap};
@@ -12,6 +14,7 @@ use std::time::{Duration, Instant};
 
 const MAX_CALL_DEPTH: u32 = 500;
 const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RANGE: u64 = 10_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
@@ -66,15 +69,18 @@ pub struct Interpreter<'a> {
     limit: u64,
     deadline: Instant,
     depth: u32,
+    patterns: HashMap<String, regex::Regex>,
 }
 
 impl<'a> Interpreter<'a> {
     pub fn new(
         project: &'a Project,
-        gateway: Gateway,
+        mut gateway: Gateway,
         budget: Budget,
         output: &'a mut dyn Write,
     ) -> Self {
+        let deadline = Instant::now() + budget.time;
+        gateway.deadline = deadline;
         Self {
             project,
             scopes: project.scopes(),
@@ -88,8 +94,9 @@ impl<'a> Interpreter<'a> {
             output,
             steps_left: budget.steps,
             limit: budget.steps,
-            deadline: Instant::now() + budget.time,
+            deadline,
             depth: 0,
+            patterns: HashMap::new(),
         }
     }
 
@@ -123,6 +130,18 @@ impl<'a> Interpreter<'a> {
                     ),
                 )
                 .fix("review the request, then pass each permission you accept with --allow"),
+            }));
+        }
+        let remembers = main.uses.iter().any(|used| used.action == "progress.keep");
+        if remembers && !self.gateway.keeps_progress() {
+            return Err(Box::new(Fault {
+                kind: FaultKind::Permission,
+                detail: Diagnostic::new(
+                    "P203",
+                    Span::default(),
+                    "nothing was run: this program remembers things between runs and needs a file for them",
+                )
+                .fix("add --save FILE"),
             }));
         }
         let arguments = if main.params.is_empty() {
@@ -521,10 +540,25 @@ impl<'a> Interpreter<'a> {
         Err(internal(span))
     }
 
+    fn range(&mut self, start: i64, end: i64, span: Span) -> Step<Value> {
+        let count = u64::try_from(i128::from(end) - i128::from(start)).unwrap_or(0);
+        self.charge(count, span)?;
+        if count > MAX_RANGE {
+            return Err(fault(
+                FaultKind::Budget,
+                Diagnostic::new("B104", span, "this range is longer than 10 million"),
+            ));
+        }
+        Ok(Value::list((start..end).map(Value::Int).collect()))
+    }
+
     fn operate(&mut self, op: BinaryOp, left: &Value, right: &Value, span: Span) -> Step<Value> {
         use std::cmp::Ordering;
+        if let (BinaryOp::Range, Value::Int(start), Value::Int(end)) = (op, left, right) {
+            return self.range(*start, *end, span);
+        }
         let ordering = match (left, right) {
-            (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
+            (Value::Int(a), Value::Int(b)) | (Value::Date(a), Value::Date(b)) => Some(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
             (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
             _ => None,
@@ -624,6 +658,20 @@ impl<'a> Interpreter<'a> {
                 }
                 let owner = self.eval(object, frame)?;
                 let values = self.values(arguments, frame)?;
+                let place = (frame.file, callee.span);
+                if member == "sum" && self.project.float_sums.contains(&place) {
+                    let Value::List(items) = &owner else {
+                        return Err(internal(span));
+                    };
+                    self.charge(items.len() as u64 / 8, span)?;
+                    let numbers = items.iter().map(|item| match item {
+                        Value::Float(value) => *value,
+                        _ => 0.0,
+                    });
+                    return Ok(Value::Float(
+                        numbers.fold(0.0, |total, value| total + value),
+                    ));
+                }
                 if let Value::Record(record) = &owner {
                     let function = record_field(record, member).ok_or_else(|| internal(span))?;
                     return self.call_value(&function, values, span);
@@ -692,6 +740,103 @@ impl<'a> Interpreter<'a> {
                     .map_err(refuse)?
                     .map_err(|message| problem("R104", span, message))?,
             ),
+            ("fs", "append", [Value::Text(path), Value::Text(text)]) => {
+                units(gateway.append_file(uses, path, text).map_err(refuse)?)
+            }
+            ("fs", "exists", [Value::Text(path)]) => {
+                Value::Bool(gateway.exists(uses, path).map_err(refuse)?.unwrap_or(false))
+            }
+            ("fs", "make_folder", [Value::Text(path)]) => {
+                units(gateway.make_folder(uses, path).map_err(refuse)?)
+            }
+            ("fs", "copy", [Value::Text(from), Value::Text(to)]) => {
+                units(gateway.copy_file(uses, from, to).map_err(refuse)?)
+            }
+            ("fs", "move", [Value::Text(from), Value::Text(to)]) => {
+                units(gateway.move_file(uses, from, to).map_err(refuse)?)
+            }
+            (
+                "http",
+                "request",
+                [
+                    Value::Text(method),
+                    Value::Text(address),
+                    Value::Map(headers),
+                    Value::Map(secrets),
+                    Value::Text(body),
+                ],
+            ) => {
+                if method.as_ref() == "GET" && !body.is_empty() {
+                    return Err(problem("R107", span, "a GET request cannot have a body"));
+                }
+                let mut all = Vec::new();
+                for (name, value) in headers.iter().chain(secrets.iter()) {
+                    match value {
+                        Value::Text(text) | Value::Secret(text) => {
+                            all.push((name.clone(), text.to_string()));
+                        }
+                        _ => return Err(internal(span)),
+                    }
+                }
+                Value::result(
+                    gateway
+                        .request(uses, method, address, &all, body)
+                        .map_err(refuse)?
+                        .map(|response| Value::Response(Rc::new(response))),
+                )
+            }
+            ("env", "secret", [Value::Text(name)]) => Value::option(
+                gateway
+                    .variable(uses, name)
+                    .map_err(refuse)?
+                    .map(|text| Value::Secret(text.into())),
+            ),
+            ("clock", "today", []) => {
+                let seconds = gateway.now(uses).map_err(refuse)?;
+                library::date(seconds.div_euclid(86_400)).ok_or_else(|| overflow(span))?
+            }
+            ("ai", "ask", [Value::Text(model), Value::Text(question)]) => {
+                texts(gateway.ask(uses, model, question).map_err(refuse)?)
+            }
+            ("tools", "call", [Value::Text(tool), Value::Json(input)]) => Value::result(
+                gateway
+                    .call_tool(uses, tool, input)
+                    .map_err(refuse)?
+                    .map(|answer| Value::Json(Rc::new(answer))),
+            ),
+            ("progress", "load", [Value::Text(key)]) => Value::option(
+                gateway
+                    .load_progress(uses, key)
+                    .map_err(refuse)?
+                    .map(|value| Value::Json(Rc::new(value))),
+            ),
+            ("progress", "store", [Value::Text(key), Value::Json(value)]) => units(
+                gateway
+                    .store_progress(uses, key, value.as_ref().clone())
+                    .map_err(refuse)?,
+            ),
+            ("dates", "parse", [Value::Text(text)]) => Value::result(library::parse_date(text)),
+            ("dates", "from_seconds", [Value::Int(seconds)]) => {
+                library::date(seconds.div_euclid(86_400)).ok_or_else(|| date_range(span))?
+            }
+            ("csv", "parse", [Value::Text(text)]) => {
+                self.charge(text.len() as u64 / 16, span)?;
+                Value::result(library::read_csv(text).map(|rows| {
+                    let row = |cells: Vec<String>| {
+                        Value::list(cells.into_iter().map(Value::text).collect())
+                    };
+                    Value::list(rows.into_iter().map(row).collect())
+                }))
+            }
+            ("csv", "write", [Value::List(rows)]) => {
+                self.charge(rows.len() as u64, span)?;
+                self.make_text(library::write_csv(rows), span)?
+            }
+            ("json", "from", [value]) => {
+                let json = library::to_json(value);
+                self.charge(json.to_string().len() as u64 / 64, span)?;
+                Value::Json(Rc::new(json))
+            }
             ("json", "parse", [Value::Text(text)]) => {
                 self.charge(text.len() as u64 / 16, span)?;
                 Value::result(
@@ -741,11 +886,79 @@ impl<'a> Interpreter<'a> {
             (Value::Map(entries), "values", []) => {
                 self.make_list(entries.values().cloned().collect(), span)
             }
+            (Value::Int(value), "abs", []) => value
+                .checked_abs()
+                .map(Value::Int)
+                .ok_or_else(|| overflow(span)),
+            (Value::Int(value), "pow", [Value::Int(power)]) => {
+                let power = u32::try_from(*power).map_err(|_| {
+                    problem(
+                        "R107",
+                        span,
+                        "`pow` needs a whole power from 0 up; use Float for others",
+                    )
+                })?;
+                value
+                    .checked_pow(power)
+                    .map(Value::Int)
+                    .ok_or_else(|| overflow(span))
+            }
+            (Value::Int(value), "min", [Value::Int(other)]) => Ok(Value::Int(*value.min(other))),
+            (Value::Int(value), "max", [Value::Int(other)]) => Ok(Value::Int(*value.max(other))),
+            (Value::Float(value), "abs", []) => Ok(Value::Float(value.abs())),
+            (Value::Float(value), "sqrt", []) if *value < 0.0 => Err(problem(
+                "R107",
+                span,
+                "a negative number has no square root",
+            )),
+            (Value::Float(value), "sqrt", []) => Ok(Value::Float(value.sqrt())),
+            (Value::Float(value), "pow", [Value::Float(power)]) => {
+                Ok(Value::Float(value.powf(*power)))
+            }
+            (Value::Float(value), "min", [Value::Float(other)]) => {
+                Ok(Value::Float(value.min(*other)))
+            }
+            (Value::Float(value), "max", [Value::Float(other)]) => {
+                Ok(Value::Float(value.max(*other)))
+            }
+            (Value::Float(value), "round_to", [Value::Int(places)]) => {
+                let places = usize::try_from(*places).ok().filter(|places| *places <= 15);
+                let places = places.ok_or_else(|| {
+                    problem("R107", span, "`round_to` takes from 0 to 15 decimal places")
+                })?;
+                let rounded = format!("{value:.places$}").parse().unwrap_or(*value);
+                Ok(Value::Float(rounded))
+            }
+            (Value::Date(days), "year", []) => Ok(Value::Int(library::parts_of(*days).0)),
+            (Value::Date(days), "month", []) => Ok(Value::Int(library::parts_of(*days).1)),
+            (Value::Date(days), "day", []) => Ok(Value::Int(library::parts_of(*days).2)),
+            (Value::Date(days), "weekday", []) => Ok(Value::text(library::weekday(*days))),
+            (Value::Date(days), "to_text", []) => Ok(Value::text(library::date_text(*days))),
+            (Value::Date(days), "format", [Value::Text(shape)]) => {
+                self.make_text(library::format_date(*days, shape), span)
+            }
+            (Value::Date(days), "add_days", [Value::Int(more)]) => days
+                .checked_add(*more)
+                .and_then(library::date)
+                .ok_or_else(|| date_range(span)),
+            (Value::Date(days), "days_until", [Value::Date(other)]) => Ok(Value::Int(other - days)),
+            (Value::Response(response), "status", []) => Ok(Value::Int(i64::from(response.status))),
+            (Value::Response(response), "body", []) => self.make_text(response.body.clone(), span),
+            (Value::Response(response), "header", [Value::Text(name)]) => {
+                Ok(Value::option(library::header(response, name)))
+            }
+            (Value::Secret(secret), "with_prefix", [Value::Text(prefix)]) => {
+                Ok(Value::Secret(format!("{prefix}{secret}").into()))
+            }
             (Value::Int(value), "to_text", []) => Ok(Value::text(value.to_string())),
             (Value::Int(value), "to_float", []) => Ok(Value::Float(*value as f64)),
             (Value::Float(_), "to_text", []) => Ok(Value::text(owner.to_string())),
-            (Value::Float(value), "round", []) => {
-                let rounded = value.round();
+            (Value::Float(value), "round" | "floor" | "ceil", []) => {
+                let rounded = match name {
+                    "round" => value.round(),
+                    "floor" => value.floor(),
+                    _ => value.ceil(),
+                };
                 if rounded >= i64::MIN as f64 && rounded < i64::MAX as f64 {
                     Ok(Value::Int(rounded as i64))
                 } else {
@@ -852,13 +1065,69 @@ impl<'a> Interpreter<'a> {
             ("sort", []) => {
                 self.charge(items.len() as u64, span)?;
                 let mut items = items.as_ref().clone();
-                items.sort_by(|a, b| match (a, b) {
-                    (Value::Int(a), Value::Int(b)) => a.cmp(b),
-                    (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
-                    (Value::Text(a), Value::Text(b)) => a.cmp(b),
-                    _ => std::cmp::Ordering::Equal,
-                });
+                items.sort_by(order);
                 Ok(Value::list(items))
+            }
+            ("first", []) => Ok(Value::option(items.first().cloned())),
+            ("last", []) => Ok(Value::option(items.last().cloned())),
+            ("find" | "any" | "all", [check]) => {
+                let wanted = name != "all";
+                for item in items.iter() {
+                    let found = self.call_value(check, vec![item.clone()], span)?;
+                    if matches!(found, Value::Bool(found) if found == wanted) {
+                        return Ok(match name {
+                            "find" => Value::option(Some(item.clone())),
+                            _ => Value::Bool(wanted),
+                        });
+                    }
+                }
+                Ok(match name {
+                    "find" => Value::option(None),
+                    _ => Value::Bool(!wanted),
+                })
+            }
+            ("sum", []) => {
+                self.charge(items.len() as u64 / 8, span)?;
+                let mut total = 0i64;
+                for item in items.iter() {
+                    let Value::Int(value) = item else {
+                        return Err(internal(span));
+                    };
+                    total = total.checked_add(*value).ok_or_else(|| overflow(span))?;
+                }
+                Ok(Value::Int(total))
+            }
+            ("max" | "min", []) => {
+                self.charge(items.len() as u64 / 8, span)?;
+                let best = match name {
+                    "max" => items.iter().max_by(|a, b| order(a, b)),
+                    _ => items.iter().min_by(|a, b| order(a, b)),
+                };
+                Ok(Value::option(best.cloned()))
+            }
+            ("unique", []) => {
+                let mut kept: Vec<Value> = Vec::new();
+                for item in items.iter() {
+                    self.charge(kept.len() as u64 / 16, span)?;
+                    if !kept.iter().any(|known| known.same(item)) {
+                        kept.push(item.clone());
+                    }
+                }
+                Ok(Value::list(kept))
+            }
+            ("sort_by", [key]) => {
+                self.charge(items.len() as u64, span)?;
+                let mut keyed = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    keyed.push((
+                        self.call_value(key, vec![item.clone()], span)?,
+                        item.clone(),
+                    ));
+                }
+                keyed.sort_by(|(a, _), (b, _)| order(a, b));
+                Ok(Value::list(
+                    keyed.into_iter().map(|(_, item)| item).collect(),
+                ))
             }
             ("reverse", []) => {
                 let items = items.iter().rev().cloned().collect();
@@ -916,10 +1185,91 @@ impl<'a> Interpreter<'a> {
                 let part: String = text.chars().skip(start).take(end - start).collect();
                 self.make_text(part, span)
             }
+            ("chars", []) => {
+                let chars = text.chars().map(|c| Value::text(c.to_string())).collect();
+                self.make_list(chars, span)
+            }
+            ("index_of", [Value::Text(part)]) => Ok(Value::option(
+                text.find(part.as_ref())
+                    .map(|at| Value::Int(text[..at].chars().count() as i64)),
+            )),
+            ("repeat", [Value::Int(times)]) => {
+                let times = usize::try_from(*times).unwrap_or(0);
+                self.room(text.len().saturating_mul(times), span)?;
+                self.make_text(text.repeat(times), span)
+            }
+            ("pad_start" | "pad_end", [Value::Int(width), Value::Text(fill)]) => {
+                if fill.chars().count() != 1 {
+                    return Err(problem(
+                        "R107",
+                        span,
+                        format!("`{name}` fills with one character"),
+                    ));
+                }
+                let width = usize::try_from(*width).unwrap_or(0);
+                let missing = width.saturating_sub(text.chars().count());
+                self.room(missing.saturating_mul(fill.len()), span)?;
+                let filling = fill.repeat(missing);
+                let padded = if name == "pad_start" {
+                    format!("{filling}{text}")
+                } else {
+                    format!("{text}{filling}")
+                };
+                self.make_text(padded, span)
+            }
+            ("matches" | "find_all" | "capture" | "replace_all", [Value::Text(pattern), ..]) => {
+                self.charge(text.len() as u64 / 8, span)?;
+                let pattern = self.pattern(pattern, span)?;
+                match (name, arguments) {
+                    ("matches", _) => Ok(Value::Bool(pattern.is_match(text))),
+                    ("find_all", _) => {
+                        let found = pattern.find_iter(text).map(|found| found.as_str());
+                        self.make_list(pieces(found.collect()), span)
+                    }
+                    ("capture", _) => Ok(Value::option(pattern.captures(text).map(|parts| {
+                        let parts = parts
+                            .iter()
+                            .map(|part| part.map_or("", |part| part.as_str()));
+                        Value::list(pieces(parts.collect()))
+                    }))),
+                    (_, [_, Value::Text(with)]) => {
+                        let count = pattern.find_iter(text).count();
+                        let each = with
+                            .len()
+                            .saturating_add(text.len().saturating_mul(with.matches('$').count()));
+                        self.room(text.len().saturating_add(count.saturating_mul(each)), span)?;
+                        self.make_text(pattern.replace_all(text, with.as_ref()).into_owned(), span)
+                    }
+                    _ => Err(internal(span)),
+                }
+            }
             ("parse_int", []) => Ok(Value::option(text.trim().parse().ok().map(Value::Int))),
             ("parse_float", []) => Ok(Value::option(text.trim().parse().ok().map(Value::Float))),
             _ => Err(internal(span)),
         }
+    }
+
+    fn room(&self, size: usize, span: Span) -> Step<()> {
+        if size > 2 * MAX_TEXT_BYTES {
+            return Err(fault(
+                FaultKind::Budget,
+                Diagnostic::new("B102", span, "this text grew past 16 MB"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn pattern(&mut self, pattern: &str, span: Span) -> Step<regex::Regex> {
+        if let Some(known) = self.patterns.get(pattern) {
+            return Ok(known.clone());
+        }
+        self.charge(1000, span)?;
+        let built = regex::Regex::new(pattern)
+            .map_err(|error| problem("R107", span, pattern_problem(&error)))?;
+        if self.patterns.len() < 100 {
+            self.patterns.insert(pattern.to_owned(), built.clone());
+        }
+        Ok(built)
     }
 
     fn json_method(
@@ -1004,6 +1354,10 @@ fn fault(kind: FaultKind, detail: Diagnostic) -> Flow {
 
 fn problem(code: &'static str, span: Span, message: impl Into<String>) -> Flow {
     fault(FaultKind::Program, Diagnostic::new(code, span, message))
+}
+
+fn date_range(span: Span) -> Flow {
+    problem("R107", span, "dates go from year 1 to year 9999")
 }
 
 fn overflow(span: Span) -> Flow {

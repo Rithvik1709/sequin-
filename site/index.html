@@ -427,7 +427,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     .eight span {
       animation: stitch linear both;
       animation-timeline: --eight;
-      animation-range: cover calc(18% + var(--n) * 4%) cover calc(24% + var(--n) * 4%);
+      animation-range: cover calc(18% + var(--n) * 3%) cover calc(24% + var(--n) * 3%);
     }
     @keyframes stitch { from { background-size: 0 0.1em; } to { background-size: 100% 0.1em; } }
 
@@ -577,7 +577,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
       </div>
 
       <dl class="facts">
-        <div><dt>Small enough to learn at once</dt><dd>The whole language is explained in under 900 words. Given only an earlier version of that guide, an AI agent wrote five small programs, and all five passed the checker first time.</dd></div>
+        <div><dt>Small enough to learn at once</dt><dd>The whole language is explained in under 1,200 words. Given only an earlier version of that guide, an AI agent wrote five small programs, and all five passed the checker first time.</dd></div>
         <div><dt>It helps agents fix their own mistakes</dt><dd>When something is wrong, Sequin says where and why, and often what to write instead. The agent can correct it without asking you.</dd></div>
         <div><dt>Work is tested before you see it</dt><dd>Agents can write tests into their programs. The host runs them on every change, with no access to your files or the internet.</dd></div>
         <div><dt>Nothing runs forever</dt><dd>By default a program stops after one minute, even if the agent made a mistake that would keep it going.</dd></div>
@@ -585,7 +585,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
         <div><dt>Easy to read in VS Code</dt><dd>Want to look inside? <a href="https://github.com/Rithvik1709/sequin-/tree/main/editors/vscode">The Sequin extension</a> adds colours, explains each part when you point at it, and underlines anything missing from the label.</dd></div>
       </dl>
 
-      <p class="eight">Only eight things can ever be on a label: <span style="--n:0">reading files</span>, <span style="--n:1">changing files</span>, <span style="--n:2">deleting files</span>, <span style="--n:3">fetching from a website</span>, <span style="--n:4">sending to a website</span>, <span style="--n:5">reading a setting</span>, <span style="--n:6">checking the time</span> and <span style="--n:7">picking a random number</span>.</p>
+      <p class="eight">Only eleven things can ever be on a label: <span style="--n:0">reading files</span>, <span style="--n:1">changing files</span>, <span style="--n:2">deleting files</span>, <span style="--n:3">fetching from a website</span>, <span style="--n:4">sending to a website</span>, <span style="--n:5">reading a setting</span>, <span style="--n:6">checking the time</span>, <span style="--n:7">picking a random number</span>, <span style="--n:8">asking an AI model</span>, <span style="--n:9">using a tool</span> and <span style="--n:10">remembering things between runs</span>.</p>
     </div>
   </section>
 

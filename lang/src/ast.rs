@@ -212,6 +212,7 @@ pub enum BinaryOp {
     LessEqual,
     Greater,
     GreaterEqual,
+    Range,
     Add,
     Subtract,
     Multiply,
@@ -230,6 +231,7 @@ impl BinaryOp {
             "<=" => Self::LessEqual,
             ">" => Self::Greater,
             ">=" => Self::GreaterEqual,
+            ".." => Self::Range,
             "+" => Self::Add,
             "-" => Self::Subtract,
             "*" => Self::Multiply,
@@ -249,6 +251,7 @@ impl BinaryOp {
             Self::LessEqual => "<=",
             Self::Greater => ">",
             Self::GreaterEqual => ">=",
+            Self::Range => "..",
             Self::Add => "+",
             Self::Subtract => "-",
             Self::Multiply => "*",
@@ -267,8 +270,9 @@ impl BinaryOp {
             | Self::LessEqual
             | Self::Greater
             | Self::GreaterEqual => 3,
-            Self::Add | Self::Subtract => 4,
-            Self::Multiply | Self::Divide | Self::Remainder => 5,
+            Self::Range => 4,
+            Self::Add | Self::Subtract => 5,
+            Self::Multiply | Self::Divide | Self::Remainder => 6,
         }
     }
 }

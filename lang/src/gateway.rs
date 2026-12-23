@@ -1,13 +1,26 @@
 use crate::capability::{self, Capabilities, Capability, web_target};
+use crate::helpers::{Models, Progress, Tools};
+use crate::value::ResponseValue;
 use serde_json::json;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+const AI_TOKENS: u64 = 100_000;
+const MANAGED_HEADERS: [&str; 7] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "te",
+    "trailer",
+    "upgrade",
+];
 
 pub enum Refusal {
     Denied { wanted: String, by: &'static str },
@@ -20,6 +33,10 @@ pub struct Gateway {
     grants: Capabilities,
     log: Option<File>,
     sequence: u64,
+    pub models: Models,
+    pub tools: Tools,
+    pub progress: Option<Progress>,
+    pub deadline: Instant,
 }
 
 impl Gateway {
@@ -28,6 +45,13 @@ impl Gateway {
             grants,
             log,
             sequence: 0,
+            models: Models {
+                client: None,
+                tokens_left: AI_TOKENS,
+            },
+            tools: Tools::default(),
+            progress: None,
+            deadline: Instant::now() + REQUEST_TIMEOUT,
         }
     }
 
@@ -68,13 +92,79 @@ impl Gateway {
         self.file(declared, "fs.delete", path, |path| fs::remove_file(path))
     }
 
-    fn file<T>(
+    pub fn exists(&mut self, declared: &Capabilities, path: &str) -> Outcome<bool> {
+        self.file(declared, "fs.read", path, |path| Ok(path.exists()))
+    }
+
+    pub fn append_file(&mut self, declared: &Capabilities, path: &str, text: &str) -> Outcome<()> {
+        self.file(declared, "fs.write", path, |path| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?
+                .write_all(text.as_bytes())
+        })
+    }
+
+    pub fn make_folder(&mut self, declared: &Capabilities, path: &str) -> Outcome<()> {
+        self.file(declared, "fs.write", path, |path| {
+            match fs::create_dir(path) {
+                Err(_) if path.is_dir() => Ok(()),
+                other => other,
+            }
+        })
+    }
+
+    pub fn copy_file(&mut self, declared: &Capabilities, from: &str, to: &str) -> Outcome<()> {
+        self.transfer(declared, from, to, false)
+    }
+
+    pub fn move_file(&mut self, declared: &Capabilities, from: &str, to: &str) -> Outcome<()> {
+        self.transfer(declared, from, to, true)
+    }
+
+    fn transfer(
         &mut self,
         declared: &Capabilities,
-        action: &str,
-        path: &str,
-        perform: impl FnOnce(&Path) -> std::io::Result<T>,
-    ) -> Outcome<T> {
+        from: &str,
+        to: &str,
+        moving: bool,
+    ) -> Outcome<()> {
+        let source = self.locate(declared, "fs.read", from)?;
+        let removed = if moving {
+            Some(self.locate(declared, "fs.delete", from)?)
+        } else {
+            None
+        };
+        let target = self.locate(declared, "fs.write", to)?;
+        let (source, target) = match (source, target) {
+            (Ok(source), Ok(target)) => (source, target),
+            (Err(problem), _) | (_, Err(problem)) => return Ok(Err(problem)),
+        };
+        if removed.is_some_and(|removed| removed.as_ref() != Ok(&source)) {
+            return Ok(Err(format!("{from}: links cannot be moved")));
+        }
+        let action = if moving { "fs.move" } else { "fs.copy" };
+        self.record(action, &format!("{from} to {to}"), || {
+            let about = |error: std::io::Error| format!("{from}: {error}");
+            if !fs::metadata(&source).map_err(about)?.is_file() {
+                return Err(format!("{from}: not a regular file"));
+            }
+            if source == target {
+                return Ok(());
+            }
+            if moving && fs::rename(&source, &target).is_ok() {
+                return Ok(());
+            }
+            fs::copy(&source, &target).map_err(|error| format!("{to}: {error}"))?;
+            if moving {
+                fs::remove_file(&source).map_err(about)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn locate(&mut self, declared: &Capabilities, action: &str, path: &str) -> Outcome<PathBuf> {
         let follow = action != "fs.delete";
         let resolved = match capability::clean_path(path).and_then(|path| {
             resolve(Path::new(&path), follow).map_err(|error| format!("{path}: {error}"))
@@ -96,33 +186,44 @@ impl Gateway {
                     resolve(Path::new(scope), true).is_ok_and(|scope| resolved.starts_with(scope))
                 })
         })?;
+        Ok(Ok(resolved))
+    }
+
+    fn file<T>(
+        &mut self,
+        declared: &Capabilities,
+        action: &str,
+        path: &str,
+        perform: impl FnOnce(&Path) -> std::io::Result<T>,
+    ) -> Outcome<T> {
+        let resolved = match self.locate(declared, action, path)? {
+            Ok(resolved) => resolved,
+            Err(message) => return Ok(Err(message)),
+        };
         self.record(action, path, || {
             perform(&resolved).map_err(|error| format!("{path}: {error}"))
         })
     }
 
     pub fn get(&mut self, declared: &Capabilities, address: &str) -> Outcome<String> {
-        self.web(declared, "http.get", address, |agent| {
-            agent.get(address).call()
-        })
+        let response = self.request(declared, "GET", address, &[], "")?;
+        Ok(response.and_then(only_success))
     }
 
     pub fn post(&mut self, declared: &Capabilities, address: &str, body: &str) -> Outcome<String> {
-        self.web(declared, "http.post", address, |agent| {
-            agent
-                .post(address)
-                .content_type("application/json")
-                .send(body)
-        })
+        let response = self.request(declared, "POST", address, &[], body)?;
+        Ok(response.and_then(only_success))
     }
 
-    fn web(
+    pub fn request(
         &mut self,
         declared: &Capabilities,
-        action: &str,
+        method: &str,
         address: &str,
-        send: impl FnOnce(&ureq::Agent) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Outcome<String> {
+        headers: &[(String, String)],
+        body: &str,
+    ) -> Outcome<ResponseValue> {
+        let action = web_action(method).unwrap_or("http.post");
         let target = web_target(address);
         let shown = shown_address(address);
         let wanted = target.as_ref().ok().map(|target| Capability {
@@ -140,18 +241,108 @@ impl Gateway {
                 .proxy(None)
                 .build()
                 .into();
-            let mut response = send(&agent).map_err(|error| error.to_string())?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(format!("status {}", status.as_u16()));
+            let mut request = ureq::http::Request::builder().method(method).uri(address);
+            for (name, value) in headers {
+                if MANAGED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+                    return Err(format!("the header `{name}` is set for you"));
+                }
+                request = request.header(name, value);
             }
-            response
-                .body_mut()
-                .with_config()
-                .limit(MAX_BODY_BYTES)
-                .read_to_string()
-                .map_err(|error| error.to_string())
+            let typed = headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+            if method != "GET" && !typed {
+                request = request.header("content-type", "application/json");
+            }
+            let badly = |_| "a header name or value is not valid".to_owned();
+            let outcome = if method == "GET" {
+                agent.run(request.body(()).map_err(badly)?)
+            } else {
+                agent.run(request.body(body).map_err(badly)?)
+            };
+            let mut response = outcome.map_err(|error| error.to_string())?;
+            let headers = response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((name.to_string(), value.to_str().ok()?.to_owned()))
+                })
+                .collect();
+            Ok(ResponseValue {
+                status: response.status().as_u16(),
+                headers,
+                body: response
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_BODY_BYTES)
+                    .read_to_string()
+                    .map_err(|error| error.to_string())?,
+            })
         })
+    }
+
+    pub fn ask(&mut self, declared: &Capabilities, model: &str, prompt: &str) -> Outcome<String> {
+        self.exact(declared, "ai.ask", Some(model))?;
+        let mut models = std::mem::replace(
+            &mut self.models,
+            Models {
+                client: None,
+                tokens_left: 0,
+            },
+        );
+        let deadline = self.deadline;
+        let answer = self.record("ai.ask", model, || models.ask(model, prompt, deadline));
+        self.models = models;
+        answer
+    }
+
+    pub fn call_tool(
+        &mut self,
+        declared: &Capabilities,
+        target: &str,
+        input: &serde_json::Value,
+    ) -> Outcome<serde_json::Value> {
+        let wanted = Capability::new("tools.call", Some(target)).ok();
+        self.permit(declared, "tools.call", target, |held| {
+            wanted.as_ref().is_some_and(|wanted| held.covers(wanted))
+        })?;
+        let mut tools = std::mem::take(&mut self.tools);
+        let deadline = self.deadline;
+        let answer = self.record("tools.call", target, || tools.call(target, input, deadline));
+        self.tools = tools;
+        answer
+    }
+
+    pub fn load_progress(
+        &mut self,
+        declared: &Capabilities,
+        key: &str,
+    ) -> Result<Option<serde_json::Value>, Refusal> {
+        self.exact(declared, "progress.keep", None)?;
+        Ok(self
+            .progress
+            .as_ref()
+            .and_then(|progress| progress.load(key)))
+    }
+
+    pub fn store_progress(
+        &mut self,
+        declared: &Capabilities,
+        key: &str,
+        value: serde_json::Value,
+    ) -> Outcome<()> {
+        self.exact(declared, "progress.keep", None)?;
+        let mut progress = self.progress.take();
+        let saved = self.record("progress.keep", key, || match &mut progress {
+            Some(progress) => progress.store(key, value),
+            None => Err("this run has nowhere to save progress; add --save FILE".to_owned()),
+        });
+        self.progress = progress;
+        saved
+    }
+
+    pub fn keeps_progress(&self) -> bool {
+        self.progress.is_some()
     }
 
     pub fn variable(
@@ -166,10 +357,13 @@ impl Gateway {
 
     pub fn now(&mut self, declared: &Capabilities) -> Result<i64, Refusal> {
         self.exact(declared, "clock.now", None)?;
-        Ok(SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or_default())
+        self.record("clock.now", "", || {
+            Ok(SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or_default())
+        })
+        .map(Result::unwrap_or_default)
     }
 
     pub fn random(&mut self, declared: &Capabilities, low: i64, high: i64) -> Outcome<i64> {
@@ -177,13 +371,15 @@ impl Gateway {
         if low > high {
             return Ok(Err(format!("{low} is greater than {high}")));
         }
-        let mut bytes = [0u8; 16];
-        if let Err(error) = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
-            return Ok(Err(error.to_string()));
-        }
-        let width = (i128::from(high) - i128::from(low) + 1) as u128;
-        let offset = (u128::from_le_bytes(bytes) % width) as i128;
-        Ok(Ok((i128::from(low) + offset) as i64))
+        self.record("random.int", "", || {
+            let mut bytes = [0u8; 16];
+            File::open("/dev/urandom")
+                .and_then(|mut file| file.read_exact(&mut bytes))
+                .map_err(|error| error.to_string())?;
+            let width = (i128::from(high) - i128::from(low) + 1) as u128;
+            let offset = (u128::from_le_bytes(bytes) % width) as i128;
+            Ok((i128::from(low) + offset) as i64)
+        })
     }
 
     fn exact(
@@ -243,6 +439,22 @@ impl Gateway {
         writeln!(log, "{entry}")
             .and_then(|()| log.sync_data())
             .map_err(|error| Refusal::Unrecorded(error.to_string()))
+    }
+}
+
+pub fn web_action(method: &str) -> Option<&'static str> {
+    match method {
+        "GET" => Some("http.get"),
+        "POST" | "PUT" | "PATCH" | "DELETE" => Some("http.post"),
+        _ => None,
+    }
+}
+
+fn only_success(response: ResponseValue) -> Result<String, String> {
+    if (200..300).contains(&response.status) {
+        Ok(response.body)
+    } else {
+        Err(format!("status {}", response.status))
     }
 }
 

@@ -1,0 +1,33 @@
+fn titles(body: Text) -> Result<List<Text>, Text> {
+    let issues = json.parse(body)?.items()
+    Ok(issues.map(fn(issue) {
+        issue.get("title").unwrap_or(json.from("(no title)")).as_text().unwrap_or("(no title)")
+    }))
+}
+
+fn fetch(key: Secret) -> Result<Text, Text> uses http.get("api.github.com/issues") {
+    let response = http.request(
+        "GET",
+        "https://api.github.com/issues",
+        map.empty().set("User-Agent", "sequin-example"),
+        map.empty().set("Authorization", key.with_prefix("Bearer ")),
+        "",
+    )?
+    if response.status() == 200 {
+        Ok(response.body())
+    } else {
+        Err(f"GitHub answered with status {response.status()}")
+    }
+}
+
+fn main() -> Result<Unit, Text> uses env.read("GITHUB_TOKEN"), http.get("api.github.com/issues") {
+    let key = env.secret("GITHUB_TOKEN").ok_or("set GITHUB_TOKEN first")?
+    for title in titles(fetch(key)?)? {
+        print(f"- {title}")
+    }
+    Ok(())
+}
+
+test "reads the titles" {
+    expect titles("[{\"title\": \"Fix login\"}, {}]") == Ok(["Fix login", "(no title)"])
+}

@@ -124,7 +124,7 @@ fn compare(path: &str, old: Option<&str>, new: Option<&str>) -> FileDiff {
 #[test]
 fn examples_check_format_and_pass_their_tests() {
     let files = examples();
-    assert_eq!(files.len(), 12);
+    assert_eq!(files.len(), 15);
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
         with_large_stack(|| {

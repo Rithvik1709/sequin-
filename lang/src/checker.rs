@@ -1,21 +1,35 @@
 use crate::ast::*;
 use crate::capability::{self, Capabilities, Capability, covered};
 use crate::diagnostic::{Diagnostic, Span};
+use crate::gateway::web_action;
 use crate::project::{File, Project, Scope};
 use crate::types::Type;
 use std::collections::HashSet;
 
-pub const MODULES: [&str; 7] = ["fs", "http", "env", "clock", "random", "json", "map"];
+pub const MODULES: [&str; 12] = [
+    "fs", "http", "env", "clock", "random", "json", "map", "dates", "csv", "ai", "tools",
+    "progress",
+];
 const RESERVED: [&str; 5] = ["print", "Some", "None", "Ok", "Err"];
-const BUILTIN_TYPES: [&str; 10] = [
-    "Unit", "Bool", "Int", "Float", "Text", "Json", "List", "Map", "Option", "Result",
+const BUILTIN_TYPES: [&str; 13] = [
+    "Date", "Response", "Secret", "Unit", "Bool", "Int", "Float", "Text", "Json", "List", "Map",
+    "Option", "Result",
 ];
 
-const LIST_METHODS: [&str; 12] = [
-    "len", "get", "push", "concat", "contains", "join", "map", "filter", "fold", "sort", "reverse",
-    "slice",
+const LIST_METHODS: [&str; 22] = [
+    "first", "last", "find", "any", "all", "sum", "max", "min", "unique", "sort_by", "len", "get",
+    "push", "concat", "contains", "join", "map", "filter", "fold", "sort", "reverse", "slice",
 ];
-const TEXT_METHODS: [&str; 13] = [
+const TEXT_METHODS: [&str; 22] = [
+    "chars",
+    "index_of",
+    "repeat",
+    "pad_start",
+    "pad_end",
+    "matches",
+    "find_all",
+    "capture",
+    "replace_all",
     "len",
     "split",
     "lines",
@@ -33,8 +47,22 @@ const TEXT_METHODS: [&str; 13] = [
 const MAP_METHODS: [&str; 6] = ["len", "get", "set", "remove", "keys", "values"];
 const OPTION_METHODS: [&str; 4] = ["is_some", "is_none", "unwrap_or", "ok_or"];
 const RESULT_METHODS: [&str; 5] = ["is_ok", "is_err", "unwrap_or", "map_err", "ok"];
-const INT_METHODS: [&str; 2] = ["to_text", "to_float"];
-const FLOAT_METHODS: [&str; 2] = ["to_text", "round"];
+const INT_METHODS: [&str; 6] = ["to_text", "to_float", "abs", "pow", "min", "max"];
+const FLOAT_METHODS: [&str; 10] = [
+    "to_text", "round", "round_to", "floor", "ceil", "abs", "pow", "sqrt", "min", "max",
+];
+const DATE_METHODS: [&str; 8] = [
+    "year",
+    "month",
+    "day",
+    "weekday",
+    "add_days",
+    "days_until",
+    "format",
+    "to_text",
+];
+const RESPONSE_METHODS: [&str; 3] = ["status", "body", "header"];
+const SECRET_METHODS: [&str; 1] = ["with_prefix"];
 const JSON_METHODS: [&str; 7] = [
     "get", "items", "as_text", "as_int", "as_float", "as_bool", "to_text",
 ];
@@ -43,16 +71,33 @@ pub enum Effect {
     None,
     Fixed(&'static str),
     Target(&'static str),
+    Targets(&'static [(&'static str, usize)]),
+    Request,
 }
 
 pub fn module_members(module: &str) -> &'static [&'static str] {
     match module {
-        "fs" => &["read", "list", "write", "delete"],
-        "http" => &["get", "post"],
-        "env" => &["read"],
-        "clock" => &["now"],
+        "fs" => &[
+            "read",
+            "list",
+            "write",
+            "append",
+            "delete",
+            "exists",
+            "copy",
+            "move",
+            "make_folder",
+        ],
+        "http" => &["get", "post", "request"],
+        "env" => &["read", "secret"],
+        "clock" => &["now", "today"],
         "random" => &["int"],
-        "json" => &["parse", "quote"],
+        "json" => &["parse", "quote", "from"],
+        "dates" => &["parse", "from_seconds"],
+        "csv" => &["parse", "write"],
+        "ai" => &["ask"],
+        "tools" => &["call"],
+        "progress" => &["load", "store"],
         "map" => &["empty"],
         _ => &[],
     }
@@ -84,6 +129,7 @@ struct Checker<'a> {
     context: Context,
     problems: Vec<Diagnostic>,
     notes: Vec<(Note, Type)>,
+    float_sums: HashSet<(usize, Span)>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,7 +144,9 @@ pub fn check(project: &Project) -> Vec<Diagnostic> {
     inspect(project).0
 }
 
-pub fn inspect(project: &Project) -> (Vec<Diagnostic>, Vec<Note>) {
+pub type Findings = (Vec<Diagnostic>, Vec<Note>, HashSet<(usize, Span)>);
+
+pub fn inspect(project: &Project) -> Findings {
     let mut checker = Checker {
         project,
         scopes: project.scopes(),
@@ -108,6 +156,7 @@ pub fn inspect(project: &Project) -> (Vec<Diagnostic>, Vec<Note>) {
         context: Context::default(),
         problems: Vec::new(),
         notes: Vec::new(),
+        float_sums: HashSet::new(),
     };
     let mut problems = Vec::new();
     for (index, file) in project.files.iter().enumerate() {
@@ -132,7 +181,7 @@ pub fn inspect(project: &Project) -> (Vec<Diagnostic>, Vec<Note>) {
             ..note
         })
         .collect();
-    (problems, notes)
+    (problems, notes, checker.float_sums)
 }
 
 impl<'a> Checker<'a> {
@@ -360,6 +409,9 @@ impl<'a> Checker<'a> {
                     ("Float", ..) => Type::Float,
                     ("Text", ..) => Type::Text,
                     ("Json", ..) => Type::Json,
+                    ("Secret", ..) => Type::Secret,
+                    ("Response", ..) => Type::Response,
+                    ("Date", ..) => Type::Date,
                     ("List", Some(item), _) => Type::list(item),
                     ("Map", Some(item), _) => Type::Map(Box::new(item)),
                     ("Option", Some(item), _) => Type::option(item),
@@ -880,13 +932,20 @@ impl<'a> Checker<'a> {
             self.expect_type(&Type::Bool, &second, right.span);
             return Type::Bool;
         }
+        if op == BinaryOp::Range {
+            self.expect_type(&Type::Int, &first, left.span);
+            self.expect_type(&Type::Int, &second, right.span);
+            return Type::list(Type::Int);
+        }
         self.expect_type(&first, &second, right.span);
         let joined = self.join(first, second);
         let ty = self.resolve(&joined);
         let accepted = match op {
-            BinaryOp::Equal | BinaryOp::NotEqual => !matches!(ty, Type::Function(..)),
+            BinaryOp::Equal | BinaryOp::NotEqual => {
+                !matches!(ty, Type::Function(..) | Type::Secret | Type::Response)
+            }
             BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
-                matches!(ty, Type::Int | Type::Float | Type::Text | Type::Never)
+                comparable(&ty)
             }
             BinaryOp::Add => matches!(ty, Type::Int | Type::Float | Type::Text | Type::Never),
             _ => matches!(ty, Type::Int | Type::Float | Type::Never),
@@ -1266,6 +1325,76 @@ impl<'a> Checker<'a> {
                 text_result(),
                 Effect::Target("http.post"),
             ),
+            ("fs", "append") => (vec![text.clone(), text], done(), Effect::Target("fs.write")),
+            ("fs", "exists") => (vec![text], Type::Bool, Effect::Target("fs.read")),
+            ("fs", "make_folder") => (vec![text], done(), Effect::Target("fs.write")),
+            ("fs", "copy") => (
+                vec![text.clone(), text],
+                done(),
+                Effect::Targets(&[("fs.read", 0), ("fs.write", 1)]),
+            ),
+            ("fs", "move") => (
+                vec![text.clone(), text],
+                done(),
+                Effect::Targets(&[("fs.read", 0), ("fs.delete", 0), ("fs.write", 1)]),
+            ),
+            ("http", "request") => (
+                vec![
+                    text.clone(),
+                    text.clone(),
+                    Type::Map(Box::new(Type::Text)),
+                    Type::Map(Box::new(Type::Secret)),
+                    text,
+                ],
+                Type::result(Type::Response, Type::Text),
+                Effect::Request,
+            ),
+            ("env", "secret") => (
+                vec![text],
+                Type::option(Type::Secret),
+                Effect::Target("env.read"),
+            ),
+            ("clock", "today") => (vec![], Type::Date, Effect::Fixed("clock.now")),
+            ("json", "from") => {
+                let item = self.unknown();
+                (vec![item], Type::Json, Effect::None)
+            }
+            ("dates", "parse") => (
+                vec![text],
+                Type::result(Type::Date, Type::Text),
+                Effect::None,
+            ),
+            ("dates", "from_seconds") => (vec![Type::Int], Type::Date, Effect::None),
+            ("csv", "parse") => (
+                vec![text],
+                Type::result(Type::list(Type::list(Type::Text)), Type::Text),
+                Effect::None,
+            ),
+            ("csv", "write") => (
+                vec![Type::list(Type::list(Type::Text))],
+                Type::Text,
+                Effect::None,
+            ),
+            ("ai", "ask") => (
+                vec![text.clone(), text],
+                text_result(),
+                Effect::Target("ai.ask"),
+            ),
+            ("tools", "call") => (
+                vec![text, Type::Json],
+                Type::result(Type::Json, Type::Text),
+                Effect::Target("tools.call"),
+            ),
+            ("progress", "load") => (
+                vec![text],
+                Type::option(Type::Json),
+                Effect::Fixed("progress.keep"),
+            ),
+            ("progress", "store") => (
+                vec![text, Type::Json],
+                done(),
+                Effect::Fixed("progress.keep"),
+            ),
             ("env", "read") => (
                 vec![text],
                 Type::option(Type::Text),
@@ -1301,21 +1430,90 @@ impl<'a> Checker<'a> {
                 },
                 span,
             ),
-            Effect::Target(action) => {
-                match arguments.first().map(|argument| &argument.value.kind) {
-                    Some(ExprKind::Text(target)) => match literal_target(action, target) {
-                        Ok(wanted) => self.require(wanted, span),
-                        Err(message) => self.report(Diagnostic::new("P100", span, message)),
-                    },
-                    _ => self.require_any(action, span),
+            Effect::Target(action) => self.reach(action, arguments.first(), span),
+            Effect::Targets(reached) => {
+                for (action, index) in reached {
+                    self.reach(action, arguments.get(*index), span);
                 }
             }
+            Effect::Request => {
+                let action = match arguments.first().map(|argument| &argument.value.kind) {
+                    Some(ExprKind::Text(method)) => web_action(method),
+                    _ => None,
+                };
+                match action {
+                    Some(action) => self.reach(action, arguments.get(1), span),
+                    None => self.report(
+                        Diagnostic::new("P103", span, "write the kind of request as plain text")
+                            .options(["\"GET\"", "\"POST\"", "\"PUT\"", "\"PATCH\"", "\"DELETE\""]),
+                    ),
+                }
+            }
+        }
+        if (module, member) == ("json", "from")
+            && let Some(kind) = self.unsharable(&params[0], &mut Vec::new())
+        {
+            self.report(Diagnostic::new(
+                "T104",
+                span,
+                format!("a {kind} cannot be turned into JSON"),
+            ));
         }
         result
     }
 
+    fn reach(&mut self, action: &'static str, target: Option<&Argument>, span: Span) {
+        match target.map(|argument| &argument.value.kind) {
+            Some(ExprKind::Text(target)) => match literal_target(action, target) {
+                Ok(wanted) => self.require(wanted, span),
+                Err(message) => self.report(Diagnostic::new("P100", span, message)),
+            },
+            _ => self.require_any(action, span),
+        }
+    }
+
+    fn unsharable(&mut self, ty: &Type, seen: &mut Vec<(usize, String)>) -> Option<&'static str> {
+        let ty = self.resolve(ty);
+        let (home, name) = match ty {
+            Type::Function(..) => return Some("function"),
+            Type::Secret => return Some("Secret"),
+            Type::Response => return Some("Response"),
+            Type::List(item) | Type::Map(item) | Type::Option(item) => {
+                return self.unsharable(&item, seen);
+            }
+            Type::Result(ok, err) => {
+                return self
+                    .unsharable(&ok, seen)
+                    .or_else(|| self.unsharable(&err, seen));
+            }
+            Type::Record(home, name) | Type::Enum(home, name) => (home, name),
+            _ => return None,
+        };
+        if seen.contains(&(home, name.clone())) {
+            return None;
+        }
+        seen.push((home, name.clone()));
+        let scope = &self.scopes[home];
+        let inner: Vec<&TypeExpr> = match (
+            scope.records.get(name.as_str()),
+            scope.enums.get(name.as_str()),
+        ) {
+            (Some((_, record)), _) => record.fields.iter().map(|(_, ty)| ty).collect(),
+            (_, Some((_, declared))) => {
+                let payloads = declared.variants.iter();
+                payloads.filter_map(|(_, ty)| ty.as_ref()).collect()
+            }
+            _ => Vec::new(),
+        };
+        inner.into_iter().find_map(|ty| {
+            let ty = self.in_file(home, |checker| checker.convert(ty));
+            self.unsharable(&ty, seen)
+        })
+    }
+
     fn method(&mut self, owner: &Type, name: &str, arguments: &'a [Argument], span: Span) -> Type {
         let (int, text, flag) = (Type::Int, Type::Text, Type::Bool);
+        let mut sorted_by = None;
         let signature = match (owner, name) {
             (Type::Never, _) => {
                 for argument in arguments {
@@ -1361,7 +1559,7 @@ impl<'a> Checker<'a> {
             }
             (Type::List(item), "sort") => {
                 let kind = self.resolve(item);
-                if !matches!(kind, Type::Int | Type::Text | Type::Float | Type::Never) {
+                if !comparable(&kind) {
                     let shown = self.resolve_fully(&kind);
                     self.report(
                         Diagnostic::new("T104", span, format!("`sort` does not work on {shown}"))
@@ -1370,6 +1568,91 @@ impl<'a> Checker<'a> {
                 }
                 (vec![], owner.clone())
             }
+            (Type::List(item), "first" | "last") => (vec![], Type::option((**item).clone())),
+            (Type::List(item), "find") => (
+                vec![Type::function(vec![(**item).clone()], flag)],
+                Type::option((**item).clone()),
+            ),
+            (Type::List(item), "any" | "all") => (
+                vec![Type::function(vec![(**item).clone()], Type::Bool)],
+                flag,
+            ),
+            (Type::List(_), "unique") => (vec![], owner.clone()),
+            (Type::List(item), "sort_by") => {
+                sorted_by = Some(self.unknown());
+                let key = sorted_by.clone().unwrap_or(Type::Never);
+                (
+                    vec![Type::function(vec![(**item).clone()], key)],
+                    owner.clone(),
+                )
+            }
+            (Type::List(item), "sum") => {
+                match self.resolve(item) {
+                    Type::Float => {
+                        self.float_sums.insert((self.file, span));
+                    }
+                    Type::Unknown(_) => {
+                        self.unify(item, &Type::Int);
+                    }
+                    Type::Int | Type::Never => {}
+                    other => {
+                        let shown = self.resolve_fully(&other);
+                        self.report(
+                            Diagnostic::new(
+                                "T104",
+                                span,
+                                format!("`sum` does not work on {shown}"),
+                            )
+                            .options(["List<Int>", "List<Float>"]),
+                        );
+                    }
+                }
+                (vec![], (**item).clone())
+            }
+            (Type::List(item), "max" | "min") => {
+                let kind = self.resolve(item);
+                if !comparable(&kind) {
+                    let shown = self.resolve_fully(&kind);
+                    self.report(
+                        Diagnostic::new("T104", span, format!("`{name}` does not work on {shown}"))
+                            .options(["List<Int>", "List<Float>", "List<Text>", "List<Date>"]),
+                    );
+                }
+                (vec![], Type::option((**item).clone()))
+            }
+            (Type::Text, "chars") => (vec![], Type::list(Type::Text)),
+            (Type::Text, "index_of") => (vec![text], Type::option(int)),
+            (Type::Text, "repeat") => (vec![int], text),
+            (Type::Text, "pad_start" | "pad_end") => (vec![int, text.clone()], text),
+            (Type::Text, "matches" | "find_all" | "capture" | "replace_all") => {
+                if let Some(ExprKind::Text(pattern)) =
+                    arguments.first().map(|argument| &argument.value.kind)
+                    && let Err(problem) = regex::Regex::new(pattern)
+                {
+                    self.report(Diagnostic::new("T109", span, pattern_problem(&problem)));
+                }
+                match name {
+                    "matches" => (vec![text], flag),
+                    "find_all" => (vec![text], Type::list(Type::Text)),
+                    "capture" => (vec![text], Type::option(Type::list(Type::Text))),
+                    _ => (vec![text.clone(), text.clone()], text),
+                }
+            }
+            (Type::Int, "abs") => (vec![], int),
+            (Type::Int, "pow" | "min" | "max") => (vec![int.clone()], int),
+            (Type::Float, "abs" | "sqrt") => (vec![], Type::Float),
+            (Type::Float, "pow" | "min" | "max") => (vec![Type::Float], Type::Float),
+            (Type::Float, "floor" | "ceil") => (vec![], int),
+            (Type::Float, "round_to") => (vec![int], Type::Float),
+            (Type::Date, "year" | "month" | "day") => (vec![], int),
+            (Type::Date, "weekday" | "to_text") => (vec![], text),
+            (Type::Date, "add_days") => (vec![int], Type::Date),
+            (Type::Date, "days_until") => (vec![Type::Date], int),
+            (Type::Date, "format") => (vec![text.clone()], text),
+            (Type::Response, "status") => (vec![], int),
+            (Type::Response, "body") => (vec![], text),
+            (Type::Response, "header") => (vec![text.clone()], Type::option(text)),
+            (Type::Secret, "with_prefix") => (vec![text], Type::Secret),
             (Type::List(_), "reverse") => (vec![], owner.clone()),
             (Type::List(_) | Type::Text, "slice") => (vec![int.clone(), int], owner.clone()),
             (Type::Text, "split") => (vec![text], Type::list(Type::Text)),
@@ -1419,6 +1702,17 @@ impl<'a> Checker<'a> {
         };
         let (params, result) = signature;
         self.builtin_arguments(name, params, arguments, span);
+        if let Some(key) = sorted_by {
+            let key = self.resolve(&key);
+            if !comparable(&key) {
+                let shown = self.resolve_fully(&key);
+                self.report(Diagnostic::new(
+                    "T104",
+                    span,
+                    format!("`sort_by` cannot put {shown} in order"),
+                ));
+            }
+        }
         result
     }
 
@@ -1723,6 +2017,22 @@ fn literal_target(action: &str, target: &str) -> Result<Capability, String> {
     Capability::new(action, Some(target))
 }
 
+fn comparable(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Int | Type::Float | Type::Text | Type::Date | Type::Never
+    )
+}
+
+pub fn pattern_problem(problem: &regex::Error) -> String {
+    let text = problem.to_string();
+    let reason = text.lines().last().unwrap_or_default();
+    format!(
+        "this pattern is not valid: {}",
+        reason.trim_start_matches("error: ")
+    )
+}
+
 fn no_member(module: &str, member: &str, span: Span) -> Diagnostic {
     Diagnostic::new("N107", span, format!("`{module}` has no `{member}`")).options(
         module_members(module)
@@ -1741,6 +2051,9 @@ fn methods_of(ty: &Type) -> &'static [&'static str] {
         Type::Int => &INT_METHODS,
         Type::Float => &FLOAT_METHODS,
         Type::Json => &JSON_METHODS,
+        Type::Date => &DATE_METHODS,
+        Type::Response => &RESPONSE_METHODS,
+        Type::Secret => &SECRET_METHODS,
         _ => &[],
     }
 }

@@ -1,7 +1,7 @@
 use crate::ast::{Enum, Function, Import, ItemKind, Program, Record, Test};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::parser;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 const MAX_FILES: usize = 200;
@@ -17,6 +17,7 @@ pub struct File {
 
 pub struct Project {
     pub files: Vec<File>,
+    pub float_sums: HashSet<(usize, Span)>,
 }
 
 #[derive(Default)]
@@ -158,7 +159,10 @@ pub fn load(entry: &str, read: Reader) -> Result<Project, Vec<Diagnostic>> {
         }
     }
     if problems.is_empty() {
-        Ok(Project { files })
+        Ok(Project {
+            files,
+            float_sums: HashSet::new(),
+        })
     } else {
         Err(problems)
     }

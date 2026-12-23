@@ -5,6 +5,7 @@ use sequin_lang::capability::{Capabilities, Capability};
 use sequin_lang::diagnostic::Diagnostic;
 use sequin_lang::diff::{FileDiff, compare, declared};
 use sequin_lang::gateway::Gateway;
+use sequin_lang::helpers::{Progress, Tools};
 use sequin_lang::interpreter::{Budget, Fault, FaultKind, Interpreter};
 use sequin_lang::project::{Project, dependents, remember, tidy};
 use sequin_lang::{analyse_file, format, parser, server, with_large_stack};
@@ -48,6 +49,24 @@ enum Command {
             help = "Append every outside call to this file"
         )]
         log: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Where the program keeps what it remembers between runs"
+        )]
+        save: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Tool servers the program may use, as an `mcpServers` JSON file"
+        )]
+        tools: Option<PathBuf>,
+        #[arg(
+            long,
+            default_value_t = 100_000,
+            help = "Most AI tokens this run may use, in and out"
+        )]
+        ai_tokens: u64,
         #[arg(long, default_value_t = Budget::default().steps)]
         max_steps: u64,
         #[arg(long, default_value_t = Budget::default().time.as_secs())]
@@ -99,6 +118,9 @@ fn dispatch(command: Command) -> Result<u8, String> {
             file,
             allow,
             log,
+            save,
+            tools,
+            ai_tokens,
             max_steps,
             max_seconds,
             arguments,
@@ -107,7 +129,22 @@ fn dispatch(command: Command) -> Result<u8, String> {
                 steps: max_steps,
                 time: Duration::from_secs(max_seconds),
             };
-            run(&file, allow.into_iter().collect(), log, budget, arguments)
+            let log = log
+                .map(|path| {
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()))
+                })
+                .transpose()?;
+            let mut gateway = Gateway::new(allow.into_iter().collect(), log);
+            gateway.models.tokens_left = ai_tokens;
+            gateway.progress = save.map(Progress::open).transpose()?;
+            if let Some(tools) = tools {
+                gateway.tools = Tools::from_file(&tools)?;
+            }
+            run(&file, gateway, budget, arguments)
         }
         Command::Test { files, json } => test(&files, json),
         Command::Permissions { file, json } => permissions(&file, json),
@@ -208,8 +245,7 @@ fn reformat(files: &[PathBuf], only_check: bool) -> Result<u8, String> {
 
 fn run(
     file: &Path,
-    grants: Capabilities,
-    log: Option<PathBuf>,
+    gateway: Gateway,
     budget: Budget,
     arguments: Vec<String>,
 ) -> Result<u8, String> {
@@ -220,18 +256,8 @@ fn run(
             return Ok(1);
         }
     };
-    let log = log
-        .map(|path| {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))
-        })
-        .transpose()?;
     let mut output = std::io::stdout().lock();
-    let outcome = Interpreter::new(&program, Gateway::new(grants, log), budget, &mut output)
-        .run_main(arguments);
+    let outcome = Interpreter::new(&program, gateway, budget, &mut output).run_main(arguments);
     match outcome {
         Ok(Ok(())) => Ok(0),
         Ok(Err(message)) => {

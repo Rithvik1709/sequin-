@@ -1,5 +1,6 @@
 use crate::ast::Lambda;
 use crate::capability::{Capabilities, quote};
+use crate::library::date_text;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -12,11 +13,21 @@ pub enum Value {
     Float(f64),
     Text(Rc<str>),
     Json(Rc<serde_json::Value>),
+    Secret(Rc<str>),
+    Response(Rc<ResponseValue>),
+    Date(i64),
     List(Rc<Vec<Value>>),
     Map(Rc<BTreeMap<String, Value>>),
     Record(Rc<RecordValue>),
     Variant(Rc<VariantValue>),
     Function(Rc<FunctionValue>),
+}
+
+#[derive(Debug)]
+pub struct ResponseValue {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
 }
 
 #[derive(Debug)]
@@ -86,7 +97,7 @@ impl Value {
         match (self, other) {
             (Self::Unit, Self::Unit) => true,
             (Self::Bool(a), Self::Bool(b)) => a == b,
-            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Int(a), Self::Int(b)) | (Self::Date(a), Self::Date(b)) => a == b,
             (Self::Float(a), Self::Float(b)) => a == b,
             (Self::Text(a), Self::Text(b)) => a == b,
             (Self::Json(a), Self::Json(b)) => a == b,
@@ -135,6 +146,9 @@ impl fmt::Display for Value {
             Self::Float(value) => write!(f, "{value:?}"),
             Self::Text(value) => f.write_str(value),
             Self::Json(value) => write!(f, "{value}"),
+            Self::Secret(_) => f.write_str("(hidden)"),
+            Self::Response(response) => write!(f, "Response({})", response.status),
+            Self::Date(days) => f.write_str(&date_text(*days)),
             Self::List(items) => {
                 f.write_str("[")?;
                 for (index, item) in items.iter().enumerate() {

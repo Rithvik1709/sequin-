@@ -1,0 +1,60 @@
+record Invoice {
+    customer: Text
+    amount: Float
+    due: Date
+}
+
+fn read_invoice(row: List<Text>) -> Result<Invoice, Text> {
+    let customer = row.first().ok_or("empty row")?
+    let amount = row.get(1).ok_or(f"no amount for {customer}")?
+    let due = row.get(2).ok_or(f"no due date for {customer}")?
+    Ok(Invoice(
+        customer: customer,
+        amount: amount.parse_float().ok_or(f"not an amount: {amount}")?,
+        due: dates.parse(due)?,
+    ))
+}
+
+fn read_invoices(text: Text) -> Result<List<Invoice>, Text> {
+    var invoices: List<Invoice> = []
+    for row in csv.parse(text)? {
+        if row.first() != Some("customer") {
+            invoices = invoices.push(read_invoice(row)?)
+        }
+    }
+    Ok(invoices)
+}
+
+fn overdue(invoices: List<Invoice>, today: Date) -> List<Invoice> {
+    invoices.filter(fn(one) { one.due < today }).sort_by(fn(one) { one.due })
+}
+
+fn describe(invoice: Invoice, today: Date) -> Text {
+    let days = invoice.due.days_until(today).to_text().pad_start(3, " ")
+    f"{days} days late  {invoice.customer}: {invoice.amount.round_to(2)}"
+}
+
+fn main() -> Result<Unit, Text> uses clock.now, fs.read("examples/data/invoices.csv") {
+    let today = clock.today()
+    let late = overdue(read_invoices(fs.read("examples/data/invoices.csv")?)?, today)
+    for invoice in late {
+        print(describe(invoice, today))
+    }
+    print(f"Total owed: {late.map(fn(one) { one.amount }).sum().round_to(2)}")
+    Ok(())
+}
+
+test "finds late invoices, oldest first" {
+    let today = dates.parse("2026-12-23").unwrap_or(dates.from_seconds(0))
+    let text = "customer,amount,due\n\"Tea, Ltd\",10.50,2026-12-20\nBean Co,5,2026-12-01\nLeaf,9,2027-01-05\n"
+    match read_invoices(text) {
+        Ok(invoices) => {
+            let late = overdue(invoices, today)
+            expect late.map(fn(one) { one.customer }) == ["Bean Co", "Tea, Ltd"]
+            expect late.map(fn(one) { one.amount }).sum() == 15.5
+        }
+        Err(_) => {
+            expect false
+        }
+    }
+}

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use url::{Host, Url};
 
-pub const ACTIONS: [&str; 8] = [
+pub const ACTIONS: [&str; 11] = [
     "fs.read",
     "fs.write",
     "fs.delete",
@@ -12,6 +12,9 @@ pub const ACTIONS: [&str; 8] = [
     "env.read",
     "clock.now",
     "random.int",
+    "ai.ask",
+    "tools.call",
+    "progress.keep",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -68,8 +71,8 @@ impl Capability {
         match (&self.scope, &other.scope) {
             (None, None) => true,
             (Some(wide), Some(narrow)) => match self.action.as_str() {
-                "env.read" => wide == narrow,
-                "http.get" | "http.post" => prefix_covers(wide, narrow),
+                "env.read" | "ai.ask" => wide == narrow,
+                "http.get" | "http.post" | "tools.call" => prefix_covers(wide, narrow),
                 _ => path_covers(wide, narrow),
             },
             _ => false,
@@ -87,6 +90,9 @@ impl Capability {
             "env.read" => format!("read the environment variable {target}"),
             "clock.now" => "read the current time".to_owned(),
             "random.int" => "generate random numbers".to_owned(),
+            "ai.ask" => format!("send text to the AI model {target}, which costs money"),
+            "tools.call" => format!("use the tool {target}"),
+            "progress.keep" => "remember things between runs".to_owned(),
             other => other.to_owned(),
         }
     }
@@ -117,13 +123,15 @@ pub fn list(set: &Capabilities) -> String {
 }
 
 pub fn needs_scope(action: &str) -> bool {
-    !matches!(action, "clock.now" | "random.int")
+    !matches!(action, "clock.now" | "random.int" | "progress.keep")
 }
 
 fn example_scope(action: &str) -> &'static str {
     match action {
         "http.get" | "http.post" => "api.github.com/repos/acme/app",
         "env.read" => "LOG_LEVEL",
+        "ai.ask" => "claude-opus-5-6",
+        "tools.call" => "github/create_issue",
         _ => "data",
     }
 }
@@ -137,6 +145,18 @@ fn normalise_scope(action: &str, raw: &str) -> Result<String, String> {
                 Ok(raw.to_owned())
             } else {
                 Err(format!("`{raw}` is not an environment variable name"))
+            }
+        }
+        "ai.ask" | "tools.call" => {
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+            let whole = raw.split('/').all(|part| !part.is_empty());
+            if whole && raw.chars().all(plain) {
+                Ok(raw.to_owned())
+            } else {
+                Err(format!(
+                    "`{raw}` is not a valid name here; write it like \"{}\"",
+                    example_scope(action)
+                ))
             }
         }
         "http.get" | "http.post" => {

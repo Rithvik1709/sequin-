@@ -59,7 +59,13 @@ sequin run notes.sqn --allow 'fs.read("notes")'
 sequin diff main..my-branch
 ```
 
-The [language guide](docs/language.md) is the whole language in one page. There are eleven programs in `examples/`. `stock_report.sqn` shows how to split a program over several files with `import`.
+The [language guide](docs/language.md) is the whole language in one page. There are fourteen programs in `examples/`. `stock_report.sqn` shows how to split a program over several files with `import`.
+
+Some built-in features need a little setup:
+
+- **AI models:** sign in with `ant auth login`, or set `ANTHROPIC_API_KEY`. ([About the `ant` program](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).) Each run may use 100,000 tokens unless you change `--ai-tokens`. This costs money.
+- **Tools:** pass `--tools FILE`, a JSON file with an `mcpServers` list like the one other agents use. Only tool servers that run on your computer work.
+- **Remembering between runs:** pass `--save FILE`.
 
 For colours, autocomplete and errors as you type in VS Code, see [editors/vscode](editors/vscode/README.md).
 
