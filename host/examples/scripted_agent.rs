@@ -26,11 +26,15 @@ fn receive(input: &mut Input) -> Option<Value> {
 }
 
 fn ask(input: &mut Input, title: &str) -> Value {
+    let details = match title.strip_prefix("Run: ") {
+        Some(command) => json!({ "command": command }),
+        None => json!({ "body": "first line\nsecond line", "command": title }),
+    };
     send(json!({
         "jsonrpc": "2.0", "id": "question-1", "method": "session/request_permission",
         "params": {
             "sessionId": "scripted",
-            "toolCall": { "toolCallId": "call-1", "title": title, "rawInput": { "body": "first line\nsecond line", "command": title } },
+            "toolCall": { "toolCallId": "call-1", "title": title, "rawInput": details },
             "options": [
                 { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
                 { "optionId": "no", "name": "Deny", "kind": "reject_once" }

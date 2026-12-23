@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>Sequin</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b3124a'/%3E%3Ccircle cx='16' cy='7' r='2.4' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" type="module"></script>
 </head>
@@ -22,27 +22,36 @@
 </main>
 
 <div id="workspace" hidden>
-  <header>
-    <h1>Sequin</h1>
-    <p id="summary" role="status"></p>
-    <nav aria-label="Board actions">
-      <button type="button" id="notify" hidden>Turn on notifications</button>
-      <button type="button" data-open="repo-dialog">New repository</button>
-      <button type="button" data-open="agent-dialog">New agent</button>
-      <button type="button" data-open="task-dialog" class="primary">New task</button>
-      <button type="button" id="sign-out">Sign out</button>
-    </nav>
-  </header>
+  <div class="top">
+    <header>
+      <h1>Sequin</h1>
+      <p id="summary"></p>
+      <nav aria-label="Board actions">
+        <button type="button" data-open="task-dialog" class="primary">New task</button>
+        <button type="button" popovertarget="menu">More</button>
+      </nav>
+    </header>
+    <section id="needs" aria-labelledby="needs-heading">
+      <h2 id="needs-heading" role="status"></h2>
+      <div class="cards"></div>
+    </section>
+  </div>
+  <div id="menu" popover>
+    <button type="button" data-open="repo-dialog">New repository</button>
+    <button type="button" data-open="agent-dialog">New agent</button>
+    <button type="button" id="notify" hidden>Turn on notifications</button>
+    <button type="button" id="sign-out">Sign out</button>
+  </div>
   <p id="banner" class="banner" role="alert" hidden></p>
+  <section id="posts" aria-label="Messages waiting for any agent" hidden></section>
+  <main id="board"></main>
   <form id="post-form">
     <label for="post-to">Message</label>
     <select id="post-to" name="to"></select>
     <label for="post-text" class="unseen">Message text</label>
-    <input id="post-text" name="text" maxlength="4000" placeholder="Press / to write a message" required autocomplete="off">
+    <input id="post-text" name="text" maxlength="4000" placeholder="Press / to write to your agents" required autocomplete="off">
     <button>Send</button>
   </form>
-  <section id="posts" aria-label="Messages waiting for any agent" hidden></section>
-  <main id="board"></main>
 </div>
 
 <dialog id="task-dialog" aria-labelledby="task-heading">
@@ -86,7 +95,7 @@
   </form>
 </dialog>
 
-<dialog id="detail" aria-labelledby="detail-heading">
+<dialog id="detail" closedby="any" aria-labelledby="detail-heading">
   <div id="detail-body"></div>
 </dialog>
 </body>

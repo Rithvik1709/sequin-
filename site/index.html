@@ -458,9 +458,9 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     @media (min-width: 52.01rem) {
       .shot { view-timeline: --shot; }
       .shot .piece { display: block; position: absolute; inset: 0; background: url("board-light.png") 0 0 / 100% 100%; }
-      .shot .blank { background: #f4f5f2; clip-path: inset(18.4% 0 0 0); }
+      .shot .blank { background: #ffffff; clip-path: inset(51.1% 0 7.4% 0); }
       .shot .column {
-        clip-path: inset(18.4% calc(100% - var(--b)) 0 var(--a));
+        clip-path: inset(51.1% calc(100% - var(--b)) 7.4% var(--a));
         animation: arrive linear both;
         animation-timeline: --shot;
         animation-range: cover calc(16% + var(--n) * 5%) cover calc(30% + var(--n) * 5%);
@@ -469,7 +469,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
     }
     @media (min-width: 52.01rem) and (prefers-color-scheme: dark) {
       .shot .column { background-image: url("board-dark.png"); }
-      .shot .blank { background: #161816; }
+      .shot .blank { background: #1c0710; }
     }
   }
 }
@@ -689,14 +689,13 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
         <div class="shot">
         <picture>
           <source srcset="board-dark.png" media="(prefers-color-scheme: dark)">
-          <img src="board-light.png" width="2560" height="1280" alt="The Sequin board with a message bar and columns named Needs you, To do, Working, Ready to review and Merged. One card lists new access to reports and hooks.example.com. It also picked up a message posted for any agent. Two cards show a message from the billing agent to the docs agent, and one task was handed over.">
+          <img src="board-light.png" width="2560" height="1600" alt="The Sequin board. Three things need a person: an agent that stopped at its cost limit, an agent asking to run a command, and a change that wants to send data to accounts.example.com. Below are columns named To do, Working, Ready to review and Merged. Two cards show a message from the billing agent to the docs agent.">
         </picture>
         <div class="piece blank"></div>
-        <div class="piece column" style="--n:0;--a:0%;--b:27%"></div>
-        <div class="piece column" style="--n:1;--a:27%;--b:45.1%"></div>
-        <div class="piece column" style="--n:2;--a:45.1%;--b:63.2%"></div>
-        <div class="piece column" style="--n:3;--a:63.2%;--b:81.3%"></div>
-        <div class="piece column" style="--n:4;--a:81.3%;--b:100%"></div>
+        <div class="piece column" style="--n:0;--a:0%;--b:25.7%"></div>
+        <div class="piece column" style="--n:1;--a:25.7%;--b:50%"></div>
+        <div class="piece column" style="--n:2;--a:50%;--b:74.2%"></div>
+        <div class="piece column" style="--n:3;--a:74.2%;--b:100%"></div>
         </div>
       </figure>
     </div>
